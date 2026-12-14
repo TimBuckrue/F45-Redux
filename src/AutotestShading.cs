@@ -16,6 +16,8 @@ namespace Friendly45Range
         internal struct PicStats
         {
             public double mean, sat, p99, p1, r, g, b;
+            public double satLit; public int lit;          // 3.4: saturation over the pixels whose brightest channel is at least 8/255, and how many
+
             public override string ToString() => $"mean {mean * 255:F1}/255, saturation {sat:F3}, black point (1st percentile) {p1 * 255:F0}/255, white point (99th percentile) {p99 * 255:F0}/255, RGB mean ({r * 255:F0}, {g * 255:F0}, {b * 255:F0})";
         }
 
@@ -110,6 +112,39 @@ namespace Friendly45Range
             return bd < float.MaxValue;
         }
 
+        /// <summary>3.4: thin bright bands inside shadows: per pixel the High/Off brightness ratio (where Off reads at least
+        /// 8/255), against the median of the 11 pixels of its column around it; a pixel in a shadow (that median under 0.75)
+        /// counts as a band when its own ratio is 0.3 above the median. Sunflecks through leaves are taller than the window
+        /// and do not count.</summary>
+        static (int bands, int shadowed) Bands(Color32[] off, Color32[] high, int W, int H)
+        {
+            if (off == null || high == null || off.Length != high.Length || off.Length != W * H) return (0, 0);
+            var r = new float[W * H];
+            for (int i = 0; i < r.Length; i++)
+            {
+                float lo = 0.2126f * off[i].r + 0.7152f * off[i].g + 0.0722f * off[i].b;
+                float lh = 0.2126f * high[i].r + 0.7152f * high[i].g + 0.0722f * high[i].b;
+                r[i] = lo >= 8f ? lh / lo : -1f;
+            }
+            int bands = 0, shadowed = 0;
+            var win = new float[11];
+            for (int y = 5; y < H - 5; y++)
+                for (int x = 0; x < W; x++)
+                {
+                    int i = y * W + x;
+                    if (r[i] < 0f) continue;
+                    int n = 0;
+                    for (int dy = -5; dy <= 5; dy++) { float v = r[i + dy * W]; if (v >= 0f) win[n++] = v; }
+                    if (n < 7) continue;
+                    Array.Sort(win, 0, n);
+                    float med = win[n / 2];
+                    if (med >= 0.75f) continue;
+                    shadowed++;
+                    if (r[i] - med > 0.3f) bands++;
+                }
+            return (bands, shadowed);
+        }
+
         static bool GroundAt(LevelBuilder b, Vector3 p, out Vector3 g)
         {
             g = p;
@@ -146,17 +181,19 @@ namespace Friendly45Range
             var s = new PicStats();
             if (px == null || px.Length == 0) return s;
             var hist = new int[256];
-            double sum = 0, sat = 0, r = 0, g = 0, b = 0;
+            double sum = 0, sat = 0, r = 0, g = 0, b = 0, satLit = 0; int lit = 0;
             foreach (var q in px)
             {
                 double l = (0.2126 * q.r + 0.7152 * q.g + 0.0722 * q.b) / 255.0;
                 sum += l; r += q.r; g += q.g; b += q.b;
                 int mx = Math.Max(q.r, Math.Max(q.g, q.b)), mn = Math.Min(q.r, Math.Min(q.g, q.b));
                 sat += mx > 0 ? (mx - mn) / (double)mx : 0;
+                if (mx >= 8) { satLit += (mx - mn) / (double)mx; lit++; }
                 hist[Mathf.Clamp((int)(l * 255 + 0.5), 0, 255)]++;
             }
             int n = px.Length, acc = 0, p99 = 255, p1 = -1;
             for (int i = 0; i < 256; i++) { acc += hist[i]; if (p1 < 0 && acc >= n * 0.01) p1 = i; if (acc >= n * 0.99) { p99 = i; break; } }
+            s.satLit = lit > 0 ? satLit / lit : 0; s.lit = lit;
             s.mean = sum / n; s.sat = sat / n; s.p99 = p99 / 255.0; s.p1 = Math.Max(0, p1) / 255.0; s.r = r / n / 255; s.g = g / n / 255; s.b = b / n / 255;
             return s;
         }
@@ -247,10 +284,15 @@ namespace Friendly45Range
                 // (offline table of H3VR's curve against H3VR2's GT, for gray; DESIGN.md 3.1 round 3). H3VR's curve shows
                 // dark values brighter than GT does, so a higher black point is expected; round 1's LDR lift was +20 more
                 double predP1 = ToneMap(stH2.p1 * 255, night) / 255;
+                // 3.4: saturation over the pixels with some light in them (brightest channel at least 8/255): 3.3's night
+                // pictures are 99.8 % black, where 1/255 pixels with one channel lit count as fully saturated, so the
+                // whole-picture mean was noise (0.045 vs 0.107); over the lit pixels H3VR's grading is the more saturated
+                bool satComparable = stH1.lit >= 500 && stH2.lit >= 500;
                 Check("Post Processing H3VR keeps H3VR's black level and color (grading in H3VR's order)",
-                      Math.Abs(stH1.p1 - predP1) <= 6.0 / 255 && stH1.sat >= 0.7 * stH2.sat,
+                      Math.Abs(stH1.p1 - predP1) <= 6.0 / 255 && (!satComparable || stH1.satLit >= 0.7 * stH2.satLit) && (satComparable || night),
                       $"{(F45PostFx.Exact ? "exact (grading pass, " + F45PostFx.GradeDraws + " draws so far)" : "fitted URP values (no grading pass)")}, exposure {F45PostFx.Exposure:+0.00;-0.00} EV; " +
-                      $"black point H3VR {stH1.p1 * 255:F0}/255, H3VR2 {stH2.p1 * 255:F0}/255, H3VR's curve predicts {predP1 * 255:F0}/255 from it (pass: within 6); saturation {stH1.sat:F3} vs {stH2.sat:F3} (pass: at least 0.7 x)");
+                      $"black point H3VR {stH1.p1 * 255:F0}/255, H3VR2 {stH2.p1 * 255:F0}/255, H3VR's curve predicts {predP1 * 255:F0}/255 from it (pass: within 6); " +
+                      $"saturation over the lit pixels {stH1.satLit:F3} ({stH1.lit} px) vs {stH2.satLit:F3} ({stH2.lit} px) (pass: at least 0.7 x{(satComparable ? "" : "; under 500 lit pixels: not compared")}); whole picture {stH1.sat:F3} vs {stH2.sat:F3}");
                 Log($"post-processing vs H3VR's own thumbnail ({Path.GetFileName(thumbFile)}: {thumb}): H3VR2 picture mean {(stH2.mean - stT.mean) * 255:+0.0;-0.0}/255, saturation {stH2.sat - stT.sat:+0.000;-0.000}, white point {(stH2.p99 - stT.p99) * 255:+0;-0}; " +
                     $"H3VR picture mean {(stH1.mean - stT.mean) * 255:+0.0;-0.0}/255, saturation {stH1.sat - stT.sat:+0.000;-0.000}, white point {(stH1.p99 - stT.p99) * 255:+0;-0} (a sanity measure only: different views)");
                 Log("post-processing volumes: " + F45PostFx.DescribeVolumes());
@@ -349,6 +391,54 @@ namespace Friendly45Range
                         }
                     }
 
+                    // ---- 3.4: close to the ground at a grazing angle, no bright bands inside shadows (3.3's close grip
+                    // picture showed them along the grass patches' far edges). Three pictures per view: shadows off, High,
+                    // and High with 3.1's pixel normals (proof the view would show the fault); bands are pixels much
+                    // brighter in High/Off than the column median 5 pixels up and down inside a shadow
+                    {
+                        var views = new List<(string name, Vector3 from, Vector3 to)>();
+                        // the view of 3.3's picture grip_ClayPotLarge_palm_Right_b, beside the spawn (the bin's and a
+                        // tree's shadows on the grass patches)
+                        views.Add(("close_grazing_spawn", new Vector3(-0.35f, 0.36f, -0.75f), new Vector3(-0.03f, 0.16f, -0.97f)));
+                        if (pairs.Count > 0)
+                        {
+                            var sp0 = pairs.FirstOrDefault(x => x.Item1 == "trees"); if (sp0.Item1 == null) sp0 = pairs[0];
+                            var gpnt = sp0.Item2;
+                            for (int k = 0; k < 8; k++)
+                            {
+                                var dir = Quaternion.AngleAxis(45f * k, Vector3.up) * Vector3.forward;
+                                if (!GroundAt(b, gpnt + dir * 2.2f, out var c)) continue;
+                                c.y += 0.34f;
+                                if (Physics.Linecast(c, gpnt + Vector3.up * 0.05f, ~0, QueryTriggerInteraction.Ignore)) continue;
+                                views.Add(("close_grazing_shadow", c, gpnt));
+                                break;
+                            }
+                        }
+                        var sbB = new System.Text.StringBuilder(); bool bandsOk = true; int viewsRead = 0;
+                        foreach (var (vname, vf, vt) in views)
+                        {
+                            yield return StartCoroutine(SetGraphics("Low", false, p0));
+                            yield return StartCoroutine(Picture(b, vname + "_off", vf, vt, 60f));
+                            var pOff = lastPixels;
+                            yield return StartCoroutine(SetGraphics("High", false, p0));
+                            yield return StartCoroutine(Picture(b, vname + "_high", vf, vt, 60f));
+                            var pNew = lastPixels;
+                            F45Pass.PixelNormals = true;
+                            try { yield return StartCoroutine(Picture(b, vname + "_pixelnormals", vf, vt, 60f)); }
+                            finally { F45Pass.PixelNormals = false; }
+                            var pOld = lastPixels;
+                            var (bn, shN) = Bands(pOff, pNew, lastW, lastH);
+                            var (bo, shO) = Bands(pOff, pOld, lastW, lastH);
+                            double fN = shN > 0 ? (double)bn / shN : 0, fO = shO > 0 ? (double)bo / shO : 0;
+                            bool conclusive = fO >= 0.005;
+                            bool ok = shN >= 2000 && fN <= 0.004 && (!conclusive || fN <= 0.25 * fO);
+                            if (shN >= 2000) { viewsRead++; bandsOk &= ok; }
+                            sbB.Append($"{vname} (from {vf}): shadowed pixels {shN}, bands {fN * 100:F2} % with the 3.4 normals, {fO * 100:F2} % with 3.1's pixel normals{(conclusive ? "" : " (they show none here either: inconclusive)")}; ");
+                        }
+                        Check("no bright bands inside shadows close to the ground at a grazing angle", viewsRead > 0 && bandsOk,
+                              sbB + "(pass: at most 0.4 % of the shadowed pixels, and at most a quarter of 3.1's where those show bands)");
+                    }
+
                     // ---- a moving object's shadow moves
                     var mat = b.OpaqueMaterial();
                     var side = Vector3.Cross(Vector3.up, new Vector3(L.x, 0f, L.z).normalized).normalized;
@@ -399,8 +489,18 @@ namespace Friendly45Range
                 }
                 else Log($"shadow pictures skipped: {(sun == null ? "no sun" : "night: H3VR's night has no sun shadows (Lighting.NightMoonShadows is off)")}");
 
-                // ---- ambient occlusion: a crevice (ground against a box) darkens, open flat ground does not
-                if (F45Shading.AoAvailable)
+                // ---- ambient occlusion: a crevice (ground against a box) darkens, open flat ground does not. 3.4: by day
+                // only; at night (H3VR's ambient, 0-1/255 off the lamp) nothing is readable and a 7 % darkening of a
+                // 5/255 pool is below one level, so the night checks only that the pass draws
+                if (F45Shading.AoAvailable && night)
+                {
+                    int ao0 = F45Shading.AoDraws;
+                    yield return StartCoroutine(SetGraphics("Low", true, p0, 8));
+                    int ao1 = F45Shading.AoDraws;
+                    yield return StartCoroutine(SetGraphics("Low", false, p0));
+                    Check("ambient occlusion draws at night (its darkening is measured by day)", ao1 > ao0, $"AO passes drawn in 8 frames with it on: {ao1 - ao0}");
+                }
+                else if (F45Shading.AoAvailable)
                 {
                     var mat = b.OpaqueMaterial();
                     // where to put the box: open ground whose box spot, readings, and camera spot have no canopy over them

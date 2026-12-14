@@ -32,19 +32,59 @@ namespace Friendly45Range
             Physics.SyncTransforms();
         }
 
+        static readonly System.Reflection.FieldInfo hoverField = typeof(Footlong.InteractionHand).GetField("hoverPos", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+        string LastScores = "";
+
+        /// <summary>the game's score (GetBestGrabPoint: distance from the hover point to the grab point x up to 1.25 for the
+        /// palm's rotation x grabDistanceMul; the smallest wins) of the grip under test and of its two best rivals</summary>
+        static string ScoresText(F45Grabbable g, Footlong.GrabPoint want, Footlong.InteractionHand hand)
+        {
+            try
+            {
+                var hover = hand.HoverPosition;
+                var palm = hand.animator.GetUnanimatedPalmRotation();
+                var list = new List<(string n, float s, float d, float f, float mul)>();
+                foreach (var gp in g.GripPoints)
+                {
+                    if (gp == null || !gp.isActiveAndEnabled) continue;
+                    float d = (hover - gp.transform.position).magnitude, f = 1f;
+                    if (gp.rotationWeighting && gp.mainPose != null)
+                    {
+                        float c = Mathf.Abs(Quaternion.Dot(palm, gp.transform.rotation * gp.mainPose.GetHandPose(hand.xrHand).GetPalmRotation()));
+                        float ang = c >= 0.999999f ? 0f : 2f * Mathf.Acos(Mathf.Min(1f, c)) * Mathf.Rad2Deg;
+                        f = 1f + 0.25f * Mathf.Clamp01(ang / 180f);
+                    }
+                    list.Add((gp.name, d * f * gp.grabDistanceMul, d, f, gp.grabDistanceMul));
+                }
+                var best = list.OrderBy(x => x.s).ToList();
+                var self = list.FirstOrDefault(x => x.n == want.name);
+                return $"scores (distance x rotation x multiplier): {want.name} {self.s * 1000f:0} ({self.d * 1000f:0} mm x {self.f:0.00} x {self.mul:0.00}); best " +
+                       string.Join(", ", best.Where(x => x.n != want.name).Take(2).Select(x => $"{x.n} {x.s * 1000f:0} ({x.d * 1000f:0} x {x.f:0.00} x {x.mul:0.00})"));
+            }
+            catch (Exception e) { return "scores: " + e.Message; }
+        }
+
         /// <summary>the game's own grab with the prop placed for `gp`: which grab point it chose, and how well it is held</summary>
         IEnumerator ChooseAndMeasure(F45Grabbable g, Footlong.GrabPoint gp, Footlong.InteractionHand hand, GripMeasure m, Action<Footlong.GrabPoint> chosen, float settle = 0.4f)
         {
             try { if (hand.IsHoldingSomething) hand.ForceDrop(); } catch (Exception) { }
             Footlong.GrabPoint got = null;
+            Transform hv = hoverField != null ? hoverField.GetValue(hand) as Transform : null;
+            Vector3 hvLocal = hv != null ? hv.localPosition : Vector3.zero;
             try
             {
                 hand.doNotDrop.Set(6f);
                 PlaceForGrip(g, gp, hand);
+                // 3.4: the game measures from the hand's hover point. On the desktop rig it hangs at the untracked
+                // controller, far from the hand's palm (logged), so for the choice it is put at the palm, where the
+                // grips' multipliers assume it when the headset has not told them otherwise (F45Grips.SideMultiplier)
+                if (hv != null) hv.position = hand.animator.GetUnanimatedPalmPosition();
+                LastScores = ScoresText(g, gp, hand);
                 hand.ForceGrab(g.Interactable, null, Footlong.InteractionHand.GrabInput.Grip);
                 got = hand.grabInfo.grabPoint;
             }
             catch (Exception e) { m.Error = e.GetType().Name + ": " + e.Message; }
+            finally { if (hv != null) hv.localPosition = hvLocal; }
             chosen(got);
             float g0 = Time.time, r0 = Time.realtimeSinceStartup;
             while (Time.time - g0 < settle && Time.realtimeSinceStartup - r0 < 5f) { yield return new WaitForFixedUpdate(); yield return null; }
@@ -88,6 +128,14 @@ namespace Friendly45Range
             var gr = F45Grips.Current;
             if (gr == null) yield break;
             var hands = new[] { right, left };
+            // where the game measures from: each hand's hover point against its unanimated palm (the desktop rig's
+            // controllers are untracked; the headset's hand has them together, F45Grips.TrackHover)
+            foreach (var h in hands)
+            {
+                var pr = h.animator.GetUnanimatedPalmRotation(); var pp = h.animator.GetUnanimatedPalmPosition();
+                Log($"grips: {h.xrHand} hand: hover point {h.HoverPosition}, unanimated palm {pp} ({(h.HoverPosition - pp).magnitude * 1000f:0} mm apart; in the palm's frame {Quaternion.Inverse(pr) * (h.HoverPosition - pp)}); " +
+                    $"for the choice checks the hover point is put at the palm; side multipliers in use: {string.Join(", ", gr.Settings.Where(kv => kv.Value.SideSource != null).Select(kv => $"{kv.Key} {kv.Value.SideMul:0.###}"))}");
+            }
 
             // ---- the 10-inch plate: 8 grips on each face; each chosen when the hand is in its pose, the disc where the grip says
             var plate = b.Grabbables.FirstOrDefault(x => x != null && x.PropId == "SteelPlate10InchRound" && !x.Broken && x.isActiveAndEnabled && x.GripPoints.Count > 0);
@@ -106,7 +154,7 @@ namespace Friendly45Range
                         if (same) right16++;
                         if (got != null && back != gotBack) wrongFace++;
                         if (m.Within(0.025f, 20f)) placedOk++;
-                        if (!same || !m.Within(0.025f, 20f)) sb.Append($"{hand.xrHand} {gp.name} -> {(got != null ? got.name : "none")} ({m.Dist * 1000f:0} mm, {m.Angle:0} deg); ");
+                        if (!same || !m.Within(0.025f, 20f)) sb.Append($"{hand.xrHand} {gp.name} -> {(got != null ? got.name : "none")} ({m.Dist * 1000f:0} mm, {m.Angle:0} deg{(same ? "" : "; " + LastScores)}); ");
                         try { hand.ForceDrop(); } catch (Exception) { }
                         PutBack(plate, home, homeRot, kin);
                     }
@@ -160,7 +208,7 @@ namespace Friendly45Range
                         if (got == null) none++;
                         else if (got.name.Contains("side") != isSide) wrongKind++;
                         if (m.Within(0.025f, 20f)) placedOk++;
-                        if (!ok) sb.Append($"{hand.xrHand} {gp.name} -> {(got != null ? got.name : "none")} ({m.Dist * 1000f:0} mm, {m.Angle:0} deg{(m.Error != null ? ", " + m.Error : "")}); ");
+                        if (!ok) sb.Append($"{hand.xrHand} {gp.name} -> {(got != null ? got.name : "none")} ({m.Dist * 1000f:0} mm, {m.Angle:0} deg{(m.Error != null ? ", " + m.Error : "")}; {LastScores}); ");
                         // the side grip 0 of each hand: how far the drawn hand goes into the pot's shell, and two pictures
                         if (gp.name == "F45 grip side 0")
                         {

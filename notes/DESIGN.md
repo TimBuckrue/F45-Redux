@@ -1947,3 +1947,68 @@ the bowl. The plugin logs the same check at load ("deepest bone center ... insid
 Its pictures now also have the sun shadows off, like the boundary pictures before them: the check is about the pad's
 material and light (2.4's dark top), and with 3.2's shadows the thrower's and the trees' shadows fell on its read
 points. At night (H3VR's ambient only) the top passes when within 3/255 of the ground beside it.
+
+## Revision 3.4 (plugin 3.4.0; shader bundle rebuilt: `F45Common.hlsl`; extractor and cache unchanged)
+
+### Bright bands in shadows at close range (the squiggles back)
+3.3's close grip picture (camera 0.36 m above the ground) showed bright, dithered bands 3-5 pixels tall along the far
+edges of the grass patches inside shadows. The ground's overlay layers lie 1.5 mm apart (up to 4.5 mm for the third);
+seen at a grazing angle, a layer's far edge is a depth jump along the view ray of several centimeters. 3.1's normal took
+samples 2 pixels apart, which straddle that jump; at close range those are millimeters apart across the view, so the
+jump tipped the reconstructed normal sideways by tens of degrees, away from the sun: the resolve's factor
+A / (A + S n.l) went toward 1 and the band showed unshadowed. The normal now comes from samples a fixed distance apart in
+the world (k pixels each way, k spanning 8 cm across the view at that depth, 2-24 pixels), accepted when the four
+samples lie on their plane through the center within 12 mm plus 3 % of their distance (the layers' 4.5 mm then tips it
+by about 3 degrees at most, however magnified); otherwise half the spacing is tried twice, then 3.1's pixel normal
+(object edges, small or strongly curved objects). Self-test (day): "no bright bands inside shadows close to the ground
+at a grazing angle", at 3.3's view beside the spawn and at a tree-shadow point 2.2 m away from a camera 0.34 m up: per
+view a picture with shadows off, one at High, and one at High with 3.1's normals forced (`F45Pass.PixelNormals`, test
+only, to prove the view shows the fault); bands are pixels in a shadow whose High/Off ratio is 0.3 above the median of
+their column 5 pixels up and down (sunflecks are taller and do not count); pass at most 0.4 % of the shadowed pixels
+and at most a quarter of 3.1's.
+
+### The large pot's side grips never chosen
+The game scores a grab point by the distance from the hand's hover point to the grab point's own position (point
+shape), times up to 1.25 for the palm's rotation, times `GrabPoint.grabDistanceMul`, and takes the smallest
+(`InteractionHand.GetBestGrabPoint`, `GrabPoint.GetNearestDistance`). The rim grips' position (the plate's edge grab
+point) is 46 mm from the palm that holds them; the side grips' (the bowl's grab point, its bottom center) 50 mm on the
+small pot and 86 mm on the large one. With the hand in a large-pot side grip's pose, the rim grip above it is nearer
+than the side grip's own point: 3.3's run chose it 16 of 16 times; on the small pot the side grip won. The side grips
+now carry a distance multiplier: from the poses, the interval in which every grip wins when the hand is in its own
+pose (both hands, all 16 grips), and its geometric middle. With the hover point at the palm: large pot 0.334-0.804, so
+0.518; small pot 0.468-1.350, so 0.795 (each with a margin of about 1.6 both ways; `notes\analysis\h2_pot_grip_choice.py`).
+The hover point's offset from the palm is measured on each hand once it is live (`F45Grips.TrackHover`) and the
+multipliers are recomputed from it. On the desktop rig the hover point hangs at the untracked controller, far from the
+hand's palm, so the choice checks put it at the palm for the grab (logged with the measured offset), and a miss now
+reports the game's scores of the wanted grip and its two best rivals.
+
+### Grip pictures and check 72
+- The game draws the posed hand at the grab point (`HandAnimator.GrabPoseToLocalSpace`), so the hand is wherever the
+  held item is; 3.3 aimed at the unanimated palm, which on the desktop rig is the untracked hand's rest spot, and showed
+  bare ground. The pictures now aim at the hand on the held item, from outside the item, with the camera moving with
+  it. The pots' penetration read 0 mm in 3.3 for the same reason (the drawn hand was elsewhere); it now measures the
+  drawn hand on the pot.
+- Check 72 ("breaking a held prop releases the hand") read "held: False" while check 69 (the same pot kind, a side
+  grip, shot) passed. 72 used the long direct grab (the prop 3 cm in front of the palm, 2 s, unprotected), during which
+  the desktop rig's far-off hold target dragged the pot away so the hand no longer held it at the shot; 69 used the
+  short protected grab. 72 now uses the short protected grab too (a pot by its rim grip), and reports whether it broke
+  before the shot.
+
+### Night checks at H3VR's darkness
+- Boundary (check 37): both sides read 0-1/255; the night passes within 3/255, like the pad.
+- Post-processing color (106): the night pictures are 99.8 % black, and the whole-picture saturation counted 1/255
+  pixels with one channel lit as fully saturated (0.045 vs 0.107 was noise). Over the pixels with some light (brightest
+  channel at least 8/255) H3VR's grading is the more saturated, 0.47 vs 0.38. The check now compares that, when both
+  pictures have at least 500 such pixels.
+- Ambient occlusion (109): by day only; at night the check is that the pass draws (a 7 % darkening of the 5/255 pool is
+  below one level).
+
+### The Vendo's glow, measured (no change)
+From 3.3's night log and pictures: the Vendo's screen is four world-space UI canvases (unlit, as H3VR's panel); its
+body is Footlong Standard (lit), with a blue emissive spawn-tray strip (`VendoMK1-PanelGlow`, emission (0, 0.43, 1.0))
+and unlit indicator lamps. H3VR's panel (`notes\analysis\h1_panel_ui.txt`): a full-panel 9-slice backing of mean gray
+0.153 (sRGB) at full opacity, white text, and red-tinted buttons (1, 0.33, 0.33, alpha 0.54) over a 0.63 gray sprite,
+all on the default UI material. Under H3VR's grading its backing shows at about 34/255, white text about 220, the
+buttons about 100. The Vendo's screen in `lamp_pool_on`: backing 32/255 (median), labels 60-120, white text about 220.
+So the Vendo's screen already reads as H3VR's panel did: an unlit dark panel with bright text, the same levels under the
+same grading, the text above the bloom threshold in both. Nothing is changed.

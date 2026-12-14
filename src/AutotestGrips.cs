@@ -282,9 +282,26 @@ namespace Friendly45Range
                 mask |= 1 << r.gameObject.layer;
                 if (!r.enabled) { r.enabled = true; rig.Shown.Add(r); }
             }
-            var palm = hand.animator.GetUnanimatedPalmPosition();
-            yield return StartCoroutine(Picture(b, $"grip_{id}_a", palm + new Vector3(0.30f, 0.12f, -0.30f), palm, 40f, mask));
-            yield return StartCoroutine(Picture(b, $"grip_{id}_b", palm + new Vector3(-0.32f, 0.20f, 0.22f), palm, 40f, mask));
+            // 3.4: aimed at the hand on the held item. The game draws the posed hand at the grab point (HandAnimator puts the
+            // pose's wrist in the grab point's frame), so the hand is where the item is, wherever the desktop rig's hold has
+            // pulled it; 3.3 aimed at the unanimated palm, which on the desktop rig lies at the untracked hand's rest spot,
+            // and photographed bare ground. The camera moves with the item.
+            var gp = hand.IsHoldingSomething ? hand.grabInfo.grabPoint : null;
+            Vector3 focus = hand.animator.GetUnanimatedPalmPosition(); Transform follow = null; Vector3 center = focus;
+            if (gp != null)
+            {
+                focus = gp.transform.TransformPoint(gp.GetPalmHoldPose(hand.xrHand).position);
+                follow = gp.transform;
+                var item = gp.GetComponentInParent<F45Grabbable>();
+                if (item != null) center = LevelBuilder.ColliderBounds(item.gameObject).center;
+                else if (gp.GetComponentInParent<Rigidbody>() != null) center = gp.GetComponentInParent<Rigidbody>().worldCenterOfMass;
+            }
+            var outDir = focus - center; outDir.y = 0f; outDir = outDir.sqrMagnitude > 1e-6f ? outDir.normalized : Vector3.forward;
+            var sideDir = Vector3.Cross(Vector3.up, outDir);
+            Vector3 Above(Vector3 c) { if (b.GroundBelow(c, out var gy) && c.y < gy + 0.12f) c.y = gy + 0.12f; return c; }
+            yield return StartCoroutine(Picture(b, $"grip_{id}_a", Above(focus + outDir * 0.34f + sideDir * 0.14f + Vector3.up * 0.16f), focus, 45f, mask, follow));
+            yield return StartCoroutine(Picture(b, $"grip_{id}_b", Above(focus + outDir * 0.22f - sideDir * 0.30f + Vector3.up * 0.26f), focus, 45f, mask, follow));
+            Log($"grip pictures {id}: aimed at {(gp != null ? $"the hand on the held item ({gp.name})" : "the palm (nothing held)")} at {focus}");
             foreach (var r in rig.Shown) if (r != null) r.enabled = false;
             rig.Shown.Clear();
         }
@@ -424,19 +441,26 @@ namespace Friendly45Range
                 yield return StartCoroutine(OldDistanceGrab(b, left, "a free-hold prop (no built-in grip)"));
                 yield return StartCoroutine(GripChoiceChecks(b, right, left));
 
-                // ---- breaking a held prop releases the hand
-                var pot = b.Grabbables.FirstOrDefault(x => x != null && (x.PropId == "ClayPotSmall" || x.PropId == "ClayPotLarge") && !x.Broken && x.isActiveAndEnabled && x.GripPoints.Count > 0);
+                // ---- breaking a held prop releases the hand. 3.4: a pot held by its rim grip through the
+                // same short, protected grab as the choice checks: 3.3 used the long direct grab (the prop brought 3 cm in
+                // front of the palm, 2 s settle, unprotected), in which the desktop rig's far-off hold target dragged the
+                // pot away so that the hand no longer held it when the shot came ("held: False"); check "... a pot held by
+                // a side grip still breaks when shot" (the short grab) held it and passed
+                var pot = b.Grabbables.FirstOrDefault(x => x != null && (x.PropId == "ClayPotSmall" || x.PropId == "ClayPotLarge") && !x.Broken && x.isActiveAndEnabled && x.GripPoints.Count > 0 && !x.Interactable.IsBeingHeld);
                 if (pot != null)
                 {
-                    var m = new GripMeasure();
-                    yield return StartCoroutine(GrabAndMeasure(right, TargetOf(pot), false, m));
+                    var m = new GripMeasure(); Footlong.GrabPoint gotB = null;
+                    Protect(pot, true);
+                    yield return StartCoroutine(ChooseAndMeasure(pot, pot.GripPoints[0], right, m, x => gotB = x, 0.4f));
+                    bool brokeEarly = pot.Broken;
+                    Protect(pot, false);
                     bool heldBefore = right.IsHoldingSomething && right.HoldingInteractable == pot.Interactable;
                     var col = pot.GetComponentsInChildren<Collider>(false).FirstOrDefault(c => c.GetComponent<F45HitRelay>() != null);
                     if (col != null) Shoot(col, col.bounds.center + Vector3.up * 2f + Vector3.forward * 1f, 0.0149f, 253f);
                     yield return StartCoroutine(WaitGame(0.3f, 5f));
                     bool released = !(right.IsHoldingSomething && right.HoldingInteractable == pot.Interactable);
                     Check("breaking a held prop (with a grab point) releases the hand", heldBefore && pot.Broken && released,
-                          $"{pot.name} held by {m.Point}: {heldBefore}; a .45 ball through the hit relay: broken {pot.Broken}; hand released {released} (holding {(right.IsHoldingSomething ? right.HoldingInteractable?.name : "nothing")})");
+                          $"{pot.name} held by {(gotB != null ? gotB.name : "none")}: {heldBefore} (broken before the shot: {brokeEarly}); a .45 ball through the hit relay: broken {pot.Broken}; hand released {released} (holding {(right.IsHoldingSomething ? right.HoldingInteractable?.name : "nothing")})");
                     try { if (right.IsHoldingSomething) right.ForceDrop(); } catch (Exception) { }
                 }
                 else Check("breaking a held prop (with a grab point) releases the hand", false, "no intact pot with a grab point");

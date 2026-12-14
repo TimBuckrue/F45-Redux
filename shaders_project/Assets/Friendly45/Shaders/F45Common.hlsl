@@ -17,6 +17,7 @@ float4 _F45RayX;       // xyz: world ray change per unit of ndc.x
 float4 _F45RayY;       // xyz: world ray change per unit of ndc.y
 float4 _F45Screen;     // x, y: depth texture size in pixels; z, w: 1 / size
 float4 _F45ZParams;    // x, y: 1 / eyeDepth = x * raw + y; z: ndc.y sign; w: raw depth of the far plane (cleared value)
+float4 _F45NormalMode; // x above 0.5: 3.1's pixel normals everywhere (the self-test's comparison picture)
 
 struct F45V
 {
@@ -62,13 +63,26 @@ float3 F45RelPos(int2 p, out float eyeDepth)
     return F45ViewRay(float2(p) + 0.5) * eyeDepth;
 }
 
-// the surface normal from the depth buffer, facing the eye. Per axis:
+float3 F45FacingNormal(float3 dx, float3 dy, float3 rel)
+{
+    float3 n = cross(dy, dx);
+    float len2 = dot(n, n);
+    n = len2 > 1e-20 ? n * rsqrt(len2) : -normalize(rel);
+    return dot(n, rel) > 0.0 ? -n : n;
+}
+
+// 3.1's normal, from samples 1-2 pixels apart. Per axis:
 //   - where the surface is continuous over 2 pixels each way (small second differences), the central difference of the
 //     samples 2 pixels away, which leaves out the center pixel: the ground's alpha-tested layers lie 1.5 mm apart and
 //     their dithered edges make 1-pixel slivers whose one-pixel normals tilted far enough to face away from the sun
 //     (round 2: bright 1-pixel squiggles inside shadows);
 //   - otherwise (an edge between objects) the neighbor whose depth is closer to the center's, 1 pixel away.
-float3 F45Normal(int2 p, float3 rel, float z)
+// 3.4: kept for edges and small objects only (F45Normal below). Where pixels are small on the ground (close range,
+// grazing view), samples 2 pixels apart still straddle the layers' edges; across a layer edge the depth jumps along
+// the view ray (1.5-4.5 mm of height at a grazing angle is several centimeters of depth), which tips a normal built
+// from millimeter-apart samples sideways by tens of degrees, away from the sun: bright bands along the far edges of
+// the grass patches inside shadows (3.3's close grip pictures).
+float3 F45NormalPixel(int2 p, float3 rel, float z)
 {
     float zl, zr, zd, zu, zl2, zr2, zd2, zu2;
     float3 pl = F45RelPos(p + int2(-1, 0), zl);
@@ -84,10 +98,37 @@ float3 F45Normal(int2 p, float3 rel, float z)
     bool smoothY = abs(zd2 + zu2 - 2.0 * z) < tol && abs(zd + zu - 2.0 * z) < tol;
     float3 dx = smoothX ? pr2 - pl2 : (abs(zr - z) < abs(zl - z) ? pr - rel : rel - pl);
     float3 dy = smoothY ? pu2 - pd2 : (abs(zu - z) < abs(zd - z) ? pu - rel : rel - pd);
-    float3 n = cross(dy, dx);
-    float len2 = dot(n, n);
-    n = len2 > 1e-20 ? n * rsqrt(len2) : -normalize(rel);
-    return dot(n, rel) > 0.0 ? -n : n;
+    return F45FacingNormal(dx, dy, rel);
+}
+
+// 3.4: the surface normal from the depth buffer, facing the eye, from samples a fixed distance apart in the world
+// rather than in pixels: k pixels each way, k chosen so that k pixels span 8 cm across the view at this depth (2-24
+// pixels). The four samples must lie on the plane they define through the center within 12 mm plus 3 % of their
+// distance from it (the ground's layers lie up to 4.5 mm apart; the 3 % allows for the terrain's curvature over a long
+// baseline): then a layer edge tips the normal by at most about 3 degrees, however the ground is magnified. Where they
+// do not (an object's edge, a small or strongly curved object), half the spacing is tried, twice, and then 3.1's
+// pixel normal is used. _F45NormalMode.x above 0.5 forces 3.1's normal everywhere (the self-test's comparison picture).
+float3 F45Normal(int2 p, float3 rel, float z)
+{
+    if (_F45NormalMode.x > 0.5) return F45NormalPixel(p, rel, z);
+    float pix = z * length(_F45RayX.xyz) * 2.0 * _F45Screen.z;          // meters per pixel across the view at depth z
+    int k = (int)clamp(0.08 / max(pix, 1e-7), 2.0, 24.0);
+    [loop] for (int it = 0; it < 3; it++)
+    {
+        if (k < 3) break;
+        float zl, zr, zd, zu;
+        float3 pl = F45RelPos(p + int2(-k, 0), zl);
+        float3 pr = F45RelPos(p + int2(k, 0), zr);
+        float3 pd = F45RelPos(p + int2(0, -k), zd);
+        float3 pu = F45RelPos(p + int2(0, k), zu);
+        float3 n = F45FacingNormal(pr - pl, pu - pd, rel);
+        float reach = max(max(length(pl - rel), length(pr - rel)), max(length(pd - rel), length(pu - rel)));
+        float tol = 0.012 + 0.03 * reach;
+        if (abs(dot(pl - rel, n)) < tol && abs(dot(pr - rel, n)) < tol && abs(dot(pd - rel, n)) < tol && abs(dot(pu - rel, n)) < tol)
+            return n;
+        k = k / 2;
+    }
+    return F45NormalPixel(p, rel, z);
 }
 
 #endif

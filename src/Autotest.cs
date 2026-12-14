@@ -1049,11 +1049,12 @@ namespace Friendly45Range
                 readings = null;
                 lastReadings.TryGetValue("center side", out var a); lastReadings.TryGetValue("surround side", out var o);
                 double ratio = a > 0 ? o / a : 0;
-                bool ok = a > 0 && o > 0 && ratio > 0.7 && ratio < 1.43;
+                // 3.4: at night (H3VR's ambient only) both sides read 0-1/255, where a ratio means nothing: within 3/255
+                bool ok = b.Variant == "night" ? a >= 0 && o >= 0 && System.Math.Abs(a - o) <= 3.0 : a > 0 && o > 0 && ratio > 0.7 && ratio < 1.43;
                 allOk &= ok;
                 sb.Append($"{name}: center side {a:F1}/255, surround side {o:F1}/255, ratio {ratio:F2}; ");
             }
-            Check("ground brightness even across the center/surround boundary", allOk, sb + "(pass: the two sides within 30 % of each other; sun shadows off for these pictures)");
+            Check("ground brightness even across the center/surround boundary", allOk, sb + (b.Variant == "night" ? "(night: pass within 3/255 of each other; sun shadows off for these pictures)" : "(pass: the two sides within 30 % of each other; sun shadows off for these pictures)"));
             // the clay-thrower pad from above and from two sides, with its top and side faces read. 3.3: also with the sun
             // shadows off (this checks the pad's material and lighting, 2.4's dark top; with shadows on, the thrower's and
             // the trees' shadows fall on the read points)
@@ -1104,7 +1105,7 @@ namespace Friendly45Range
             return new Vector3(0, 0.6f, 1f).normalized * 10f;
         }
 
-        IEnumerator Picture(LevelBuilder b, string name, Vector3 from, Vector3 to, float fov, int extraMask = 0)
+        IEnumerator Picture(LevelBuilder b, string name, Vector3 from, Vector3 to, float fov, int extraMask = 0, Transform follow = null)
         {
             const int W = 1600, H = 900;
             var head = b.HeadCamera;
@@ -1126,6 +1127,7 @@ namespace Friendly45Range
             if (hd != null) data.volumeLayerMask = hd.volumeLayerMask;
             go.transform.position = from;
             go.transform.LookAt(to, Vector3.up);
+            if (follow != null) go.transform.SetParent(follow, true);     // 3.4: moves with a held item (grip pictures)
             yield return new WaitForEndOfFrame();
             yield return new WaitForEndOfFrame();
             lastMean = -1;

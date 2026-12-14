@@ -138,6 +138,8 @@ namespace Friendly45Range
         public Quaternion SideRotation;
         public int SideCopies;
         public string SideSummary;
+        public float SideMul = 1f;           // 3.4: the side grips' GrabPoint.grabDistanceMul (SideMultiplier)
+        public string SideMulNote = "";
     }
 
     public class F45Grips : MonoBehaviour
@@ -495,6 +497,106 @@ namespace Friendly45Range
             return (worst, which, fingers, thumb);
         }
 
+        // ------------------------------------------------------------------------------------------------ side grips: the game's choice
+        // 3.4: the game scores a grab point by the distance from the hand's hover point to the grab point's own position
+        // (a point shape: its transform), times up to 1.25 for the palm's rotation, times GrabPoint.grabDistanceMul
+        // (InteractionHand.GetBestGrabPoint, GrabPoint.GetNearestDistance), and takes the smallest. A rim grip's position
+        // (the plate's edge grab point) is a few centimeters from the hand that holds it; a side grip's (the bowl's grab
+        // point, at the bowl's bottom center) is 49 mm from the small pot's hand and 86 mm from the large pot's. So with
+        // the hand in a side grip's pose on the large pot, the rim grip above it (58 mm away) won every time (3.3's run,
+        // 16 of 16). The side grips get a distance multiplier that makes each grip win when the hand is in its own pose,
+        // for both hands, with the most margin both ways: the geometric middle of the interval the game's own scoring
+        // allows (computed here from the poses, with the hand's hover point where the hand has it).
+        internal static readonly Vector3[] HoverOffset = new Vector3[2];      // the hover point in the unanimated palm's frame (right, left)
+        internal static readonly bool[] HoverKnown = new bool[2];
+
+        static float Score(Vector3 hover, Quaternion palm, Vector3 gpPos, Quaternion gpRot, GrabPoint src, Footlong.Input.XRHand hand)
+        {
+            var pose = src.mainPose != null ? src.mainPose.GetHandPose(hand) : null;
+            float f = 1f;
+            if (pose != null)
+            {
+                float c = Mathf.Abs(Quaternion.Dot(palm, gpRot * pose.GetPalmRotation()));
+                float ang = c >= 0.999999f ? 0f : 2f * Mathf.Acos(Mathf.Min(1f, c)) * Mathf.Rad2Deg;
+                f = 1f + 0.25f * Mathf.Clamp01(ang / 180f);
+            }
+            return (hover - gpPos).magnitude * f;
+        }
+
+        internal static void SideMultiplier(GripSetting st)
+        {
+            st.SideMul = 1f;
+            if (st.SideSource == null || st.Source == null) { st.SideMulNote = ""; return; }
+            var rims = new List<(Vector3 p, Quaternion q)>(); var sides = new List<(Vector3 p, Quaternion q)>();
+            for (int k = 0; k < st.Copies; k++) { var a = Quaternion.AngleAxis(360f * k / st.Copies, st.Axis); rims.Add((a * st.Position, a * st.Rotation)); }
+            for (int k = 0; k < st.SideCopies; k++) { var a = Quaternion.AngleAxis(360f * k / st.SideCopies, st.Axis); sides.Add((a * st.SidePosition, a * st.SideRotation)); }
+            float mMin = 0f, mMax = float.MaxValue;
+            var hands = new[] { Footlong.Input.XRHand.Right, Footlong.Input.XRHand.Left };
+            for (int hi = 0; hi < 2; hi++)
+            {
+                var hand = hands[hi];
+                var d = HoverKnown[hi] ? HoverOffset[hi] : Vector3.zero;
+                var hpR = st.Source.GetPalmHoldPose(hand); var hpS = st.SideSource.GetPalmHoldPose(hand);
+                // the hand in side grip k's pose: side k (times m) must beat every rim grip
+                foreach (var sg in sides)
+                {
+                    var palm = sg.q * hpS.rotation; var hover = sg.p + sg.q * hpS.position + palm * d;
+                    float self = Score(hover, palm, sg.p, sg.q, st.SideSource, hand);
+                    float rim = rims.Min(r => Score(hover, palm, r.p, r.q, st.Source, hand));
+                    if (self > 1e-5f) mMax = Mathf.Min(mMax, rim / self);
+                }
+                // the hand in rim grip k's pose: rim k must beat every side grip (times m)
+                foreach (var rg in rims)
+                {
+                    var palm = rg.q * hpR.rotation; var hover = rg.p + rg.q * hpR.position + palm * d;
+                    float self = Score(hover, palm, rg.p, rg.q, st.Source, hand);
+                    float side = sides.Min(s => Score(hover, palm, s.p, s.q, st.SideSource, hand));
+                    if (side > 1e-5f) mMin = Mathf.Max(mMin, self / side);
+                }
+            }
+            string hov = $"hover point {(HoverKnown[0] ? PropShape.Fmt(HoverOffset[0]) : "unknown (0)")} / {(HoverKnown[1] ? PropShape.Fmt(HoverOffset[1]) : "unknown (0)")} m from the palms";
+            if (mMin < mMax)
+            {
+                st.SideMul = Mathf.Clamp(Mathf.Sqrt(Mathf.Max(mMin, 1e-3f) * mMax), 0.05f, 1f);
+                st.SideMulNote = $"side grips' distance multiplier {st.SideMul:0.###} (the game's scoring allows {mMin:0.###} to {mMax:0.###}; {hov})";
+            }
+            else st.SideMulNote = $"side grips' distance multiplier 1: no value lets both grips win in their own poses ({mMin:0.###} to {mMax:0.###}; {hov})";
+        }
+
+        /// <summary>the hover point in each hand's unanimated palm frame, once the hands are live; when it changes, the
+        /// side grips' multipliers are computed again and set on the grab points</summary>
+        void TrackHover()
+        {
+            var p = Singleton<Player>.I;
+            if (p == null) return;
+            bool changed = false;
+            var hs = new[] { p.RightInteractionHand, p.LeftInteractionHand };
+            for (int i = 0; i < 2; i++)
+            {
+                var h = hs[i];
+                if (h == null || h.animator == null) continue;
+                var q = h.animator.GetUnanimatedPalmRotation();
+                float n = Mathf.Sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+                if (Mathf.Abs(n - 1f) > 0.01f) continue;
+                var d = Quaternion.Inverse(q) * (h.HoverPosition - h.animator.GetUnanimatedPalmPosition());
+                if (d.magnitude > 0.25f) continue;
+                if (!HoverKnown[i] || (d - HoverOffset[i]).magnitude > 0.005f) { HoverOffset[i] = d; HoverKnown[i] = true; changed = true; }
+            }
+            if (!changed) return;
+            foreach (var kv in inUse)
+            {
+                var st = kv.Value;
+                if (st.SideSource == null) continue;
+                float before = st.SideMul;
+                SideMultiplier(st);
+                int n = 0;
+                foreach (var g in registered)
+                    if (g != null && g.PropId == kv.Key)
+                        foreach (var gp in g.GripPoints) if (gp != null && gp.name.StartsWith("F45 grip side", StringComparison.Ordinal)) { gp.grabDistanceMul = st.SideMul; n++; }
+                Note($"{kv.Key}: the hands' hover points are known now: {st.SideMulNote} (was {before:0.###}); set on {n} side grab point(s)");
+            }
+        }
+
         static IEnumerable<Vector3> Corners(Bounds bb)
         {
             for (int i = 0; i < 8; i++)
@@ -620,7 +722,11 @@ namespace Friendly45Range
                 var ssrc = sbw.Error == null ? sbw.Find(rec.SideGrabPoint) : null;
                 string shw = null;
                 if (ssrc != null && SideGrip(shape, sbw, ssrc, out var spos, out var srot, out shw))
-                { st.SideSource = ssrc; st.SidePosition = spos; st.SideRotation = srot; st.SideCopies = rec.SideCopies; st.SideSummary = $"{rec.SideItem}/{ssrc.name} (pose {ssrc.mainPose.name}) x {rec.SideCopies}: {shw}"; }
+                {
+                    st.SideSource = ssrc; st.SidePosition = spos; st.SideRotation = srot; st.SideCopies = rec.SideCopies;
+                    SideMultiplier(st);
+                    st.SideSummary = $"{rec.SideItem}/{ssrc.name} (pose {ssrc.mainPose.name}) x {rec.SideCopies}: {shw}; {st.SideMulNote}";
+                }
                 else st.SideSummary = "no side grip: " + (sbw.Error ?? (ssrc == null ? $"{rec.SideItem} has no grab point '{rec.SideGrabPoint}' with a pose (it has: {sbw.PointNames})" : shw));
             }
             st.Summary = $"{e.item}/{src.name} (pose {src.mainPose.name}), {st.Copies} grab point(s) around {PropShape.Fmt(st.Axis)}, shape {(st.Shape == "point" ? "point" : "borrowed " + ShapeName(src))}, position {PropShape.Fmt(st.Position)} m, rotation ({eul.x:0.#}, {eul.y:0.#}, {eul.z:0.#}), move {PropShape.Fmt(st.Move)}, turn {PropShape.Fmt(st.Turn)} ({how})" +
@@ -704,13 +810,14 @@ namespace Friendly45Range
                 for (int k = 0; k < st.SideCopies; k++)
                 {
                     var around = Quaternion.AngleAxis(360f * k / st.SideCopies, st.Axis);
-                    AddGrip(g, st.SideSource, "F45 grip side " + k, around * st.SidePosition, around * st.SideRotation, S, "point", true, true);
+                    var sg = AddGrip(g, st.SideSource, "F45 grip side " + k, around * st.SidePosition, around * st.SideRotation, S, "point", true, true);
+                    if (sg != null) sg.grabDistanceMul = st.SideMul;
                 }
             g.GripNote = st.Summary;
             g.GripSetting = st;
         }
 
-        static void AddGrip(F45Grabbable g, GrabPoint src, string name, Vector3 pos, Quaternion rot, float S, string shape, bool nearOnly, bool rotationWeighting)
+        static GrabPoint AddGrip(F45Grabbable g, GrabPoint src, string name, Vector3 pos, Quaternion rot, float S, string shape, bool nearOnly, bool rotationWeighting)
         {
             var go = new GameObject(name);
             go.SetActive(false);
@@ -726,6 +833,7 @@ namespace Friendly45Range
             g.Interactable.AddGrabPoint(gp);
             g.GripPoints.Add(gp);
             if (nearOnly) g.NearOnlyGrips.Add(gp);
+            return gp;
         }
 
         /// <summary>3.1: a distance (laser) grab keeps the grips it had before (the disc's front face, the pots' rims): the
@@ -782,6 +890,7 @@ namespace Friendly45Range
                     foreach (var id in waiting.ToList()) { var e = EntryFor(id); if (e == null || StartBorrow(e.item).Done) ApplyId(id, "item loaded"); }
                 if (Time.realtimeSinceStartup < nextPoll) return;
                 nextPoll = Time.realtimeSinceStartup + 1f;
+                TrackHover();
                 foreach (var g in pending.ToList()) if (g == null) pending.Remove(g); else if (g.Interactable == null || !g.Interactable.IsBeingHeld) OnDropped(g);
             }
             catch (Exception e) { Plugin.Log.LogWarning("[Friendly45] grips: " + e.Message); }
