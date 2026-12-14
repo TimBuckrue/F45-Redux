@@ -26,7 +26,7 @@ namespace Friendly45Range
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "retubed.mods.friendly45range";
-        public const string Version = "3.5.0";
+        public const string Version = "3.6.0";
         public const string MinExtractor = "2.8.0";
         public const int CacheFormat = 7;
 

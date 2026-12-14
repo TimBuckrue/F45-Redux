@@ -2052,3 +2052,40 @@ in the pot's shell is measured (`ShellDepth` now also stops at the rim's top). I
 by the smallest offset, up along the axis 0-15 mm and in or out 0-10 mm, that clears both hands; again when the player
 changes gloves. Logged per pot ("glove skin ... deepest N mm"). The self-test now measures the drawn hand's skin the
 same way (every vertex of the hand's meshes as drawn) and checks it at most 3 mm into the shell.
+
+## Revision 3.6 (plugin 3.6.0; shader bundle rebuilt: `F45Common.hlsl`, `F45Resolve.shader`, self-test mode only)
+
+### The remaining ground bands: 3.5's explanation was wrong
+3.5 put the remaining bands down to the pixel-normal fallback on mid-distance ground. Its run marked the fallback
+pixels: 112 of the 2053 counted band pixels in close_grazing_spawn and 67 of 1660 in close_grazing_shadow were
+fallback pixels, so the fallback is not the cause. What its masks show, by eye: the bin's lower edge, the logs' and the
+trunks' sides, plant blades and their edges, and thin one-pixel dashes on distant shadowed ground near the horizon; the
+near and middle ground is clean. At such a grazing angle (1-2 degrees at 10-15 m from a camera 0.36 m up) one pixel
+row covers half a meter of ground, so a sunfleck through the leaves, or a step of the shadow map's texels, becomes a
+dash one pixel tall, which the rule (a pixel 0.3 above the median of its column 5 pixels up and down) counts as a band.
+The ground's layers cannot tip the normal there: their 4.5 mm over the 2-24-pixel baseline is a degree or two.
+- The check now takes a control picture with world up as every pixel's normal (resolve mode 3, test only; the flat
+  ground's true normal). A counted band on the ground that the control shows too comes from the shadow itself, not from
+  the normal, and is reported apart ("shadow detail", green in the mask) rather than counted.
+- Object outlines are now tested along both screen axes (3.5 tested rows only and missed the sides of trunks and
+  blades).
+- What stays counted is what the normal causes. If the far-field dashes turn out to be the normal after all (absent in
+  the control), the treatment would be to blend the normal toward the cascade's geometric up with distance, not to move
+  the limit.
+
+### The glove fit and the drawn-hand check disagreed
+3.5's load-time fit read 3.2 mm (small pot, left hand) and 5.4 mm (large pot, right hand) of glove skin in the pot,
+while the check read 0.0 mm with "nearest bone none". The check had baked the hand objects' own renderers, which are not
+the glove that is drawn; it found no vertex near the pot. It now bakes the glove's meshes (`Gloves.GetRoot`), reports
+how many vertices it read, and fails when it read none.
+- Both hands alike: the left hand's pose is the right's mirror image through the grab point's own y-z plane. The side
+  grip took its outward direction toward the right palm, 16 degrees off that plane, so the left hand sat about 3.5 mm
+  nearer the axis than the right on the pot (hence the left hand deepest on one pot, the right on the other). The
+  direction is now taken in the mirror plane, so both hands sit alike.
+- No shift cleared the skin (3.5: up 0-15 mm, in or out 10 mm): the hand straddles the rim with the thumb inside and the
+  fingers outside, and where the pot's rim is thicker than the bowl's (the large pot's rim band is 15 mm thick, the
+  bowl's 10 mm), moving out frees the thumb and pushes the fingers in, and moving in the reverse. The fit now also turns
+  the grip about the rim's tangent through the rim's outer top edge (12 degrees either way) and takes the shallowest
+  result, then the smallest change; it reports where on the hand (the nearest of the pose's bones) and where on the pot
+  (under the rim's top, inside the outer or inner wall, in the base) the deepest skin is. Accepted: up to about 3 mm of
+  glove skin in the clay where the rest of the hand sits well.

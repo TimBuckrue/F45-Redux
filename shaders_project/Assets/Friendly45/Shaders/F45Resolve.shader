@@ -161,7 +161,7 @@ Shader "Hidden/Friendly45/Resolve"
                 float3 rel = F45ViewRay(pix) * z;
                 float3 n = F45Normal(p, rel, z);
                 // self-test (mode 2): the pixels whose normal fell back to 3.1's pixel normal show magenta
-                if (_F45NormalMode.x > 1.5 && g_F45Fallback) return float3(1.0, 0.0, 1.0);
+                if (abs(_F45NormalMode.x - 2.0) < 0.5 && g_F45Fallback) return float3(1.0, 0.0, 1.0);
                 float3 w = _F45Eye.xyz + rel;
                 float dist = length(rel);
                 float ndl = saturate(dot(n, _F45SunDir.xyz));

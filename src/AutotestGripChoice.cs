@@ -94,37 +94,45 @@ namespace Friendly45Range
             if (m.Error == null) Measure(hand, TargetOf(g), m);
         }
 
-        /// <summary>3.5: how far the drawn hand's skin goes into a pot's shell (wall, rim, base): every vertex of the hand's
-        /// skinned meshes as drawn this frame (BakeMesh), and the bone nearest the deepest one. 3.4 tested the bones as
-        /// 9 mm spheres and read 0 mm while the picture showed the small pot's thumb tip in the rim's inner edge</summary>
-        static (float worst, string bone) Penetration(F45Grabbable pot, PropShape s, Footlong.InteractionHand hand, float unused)
+        /// <summary>how far the drawn glove's skin goes into a pot's shell (wall, rim, base): every vertex of the glove's
+        /// skinned meshes as drawn this frame (BakeMesh); the pose bone nearest the deepest, the surface it is under, and
+        /// how many vertices were read. 3.6: the glove's own meshes (Gloves.GetRoot); 3.5 baked the hand objects'
+        /// renderers, which are not the drawn glove, read no vertex near the pot, and reported 0 mm ("nearest bone none")</summary>
+        static (float worst, string bone, int verts, string where) Penetration(F45Grabbable pot, PropShape s, Footlong.InteractionHand hand, float unused)
         {
-            float worst = 0f; Vector3 at = Vector3.zero; SkinnedMeshRenderer atR = null;
+            float worst = 0f; Vector3 at = Vector3.zero; int n = 0;
             float S = Mathf.Abs(pot.transform.lossyScale.x) > 1e-4f ? pot.transform.lossyScale.x : 1f;
+            var gl = hand.animator != null ? hand.animator.WearingGloves : null;
+            var root = gl != null ? gl.GetRoot(hand.xrHand) : null;
             var mesh = new Mesh();
             try
             {
-                foreach (var r in HandRenderers(hand).OfType<SkinnedMeshRenderer>())
-                {
-                    if (r == null || r.sharedMesh == null) continue;
-                    r.BakeMesh(mesh, false);
-                    var M = Matrix4x4.TRS(r.transform.position, r.transform.rotation, Vector3.one);
-                    foreach (var v in mesh.vertices)
+                if (root != null)
+                    foreach (var r in root.GetComponentsInChildren<SkinnedMeshRenderer>(false))
                     {
-                        var w = M.MultiplyPoint3x4(v);
-                        float d = F45Grips.ShellDepth(s, pot.transform.InverseTransformPoint(w) * S);
-                        if (d > worst) { worst = d; at = w; atR = r; }
+                        if (r == null || r.sharedMesh == null || !r.enabled) continue;
+                        r.BakeMesh(mesh, false);
+                        var M = Matrix4x4.TRS(r.transform.position, r.transform.rotation, Vector3.one);
+                        foreach (var v in mesh.vertices)
+                        {
+                            n++;
+                            var w = M.MultiplyPoint3x4(v);
+                            float d = F45Grips.ShellDepth(s, pot.transform.InverseTransformPoint(w) * S);
+                            if (d > worst) { worst = d; at = w; }
+                        }
                     }
-                }
             }
             finally { Destroy(mesh); }
-            string which = "none";
-            if (atR != null && atR.bones != null)
+            string which = "none", where = "-";
+            if (worst > 0f && gl != null)
             {
+                var bones = gl.GetBones(hand.xrHand);
                 float bd = float.MaxValue;
-                foreach (var bt in atR.bones) if (bt != null && (bt.position - at).sqrMagnitude < bd) { bd = (bt.position - at).sqrMagnitude; which = bt.name; }
+                for (int i = 0; bones != null && i < bones.Length; i++)
+                    if (bones[i] != null && (bones[i].position - at).sqrMagnitude < bd) { bd = (bones[i].position - at).sqrMagnitude; which = F45Grips.BoneName(i); }
+                where = F45Grips.ShellWhere(s, pot.transform.InverseTransformPoint(at) * S);
             }
-            return (worst, which);
+            return (worst, which, n, where);
         }
 
         static void Protect(F45Grabbable g, bool on)
@@ -222,9 +230,9 @@ namespace Friendly45Range
                         // the side grip 0 of each hand: how far the drawn hand goes into the pot's shell, and two pictures
                         if (gp.name == "F45 grip side 0")
                         {
-                            var (worst, bone) = Penetration(pot, shape, hand, 0.009f);
-                            if (got == gp) { penMax = Mathf.Max(penMax, worst); penRead++; }
-                            pens += $"{hand.xrHand} hand on side grip 0 (chose {(got != null ? got.name : "none")}): deepest drawn skin {worst * 1000f:0.0} mm into the shell (nearest bone {bone}); ";
+                            var (worst, bone, nv, where) = Penetration(pot, shape, hand, 0f);
+                            if (got == gp && nv > 0) { penMax = Mathf.Max(penMax, worst); penRead++; }
+                            pens += $"{hand.xrHand} hand on side grip 0 (chose {(got != null ? got.name : "none")}): {nv} glove vertices read, deepest {worst * 1000f:0.0} mm into the shell (nearest bone {bone}, {where}); ";
                             yield return StartCoroutine(GripPictures(b, hand, $"{id}_palm_{hand.xrHand}", new HandRig()));
                         }
                         try { hand.ForceDrop(); } catch (Exception) { }
@@ -239,8 +247,8 @@ namespace Friendly45Range
                       $"{pots[0].GripPoints.Count} grab points; {used.Count} different pot(s) used in turn, protected from collision damage while moved (broken during the test: {broke}); " +
                       $"with the pot put so each grip's hold pose is at the palm, the game chose that grip {same} of {total} times, a grip of the other kind (rim vs side) {wrongKind} times, none {none} times; " +
                       $"held where the grip says (25 mm / 20 deg; the desktop hand reads far off, information only) {placedOk} of {total}; misses: {(sb.Length == 0 ? "none" : sb.ToString())}");
-                Check($"{id}: the drawn hand on a side grip stays out of the pot (skin at most 3 mm into the wall or rim)", penRead == 2 && penMax <= 0.003f,
-                      $"{penRead} of 2 hands held by side grip 0; deepest {penMax * 1000f:0.0} mm; {pens}");
+                Check($"{id}: the drawn hand on a side grip stays out of the pot (glove skin at most 3 mm into the wall or rim)", penRead == 2 && penMax <= 0.003f,
+                      $"{penRead} of 2 hands held by side grip 0 with glove vertices read (none read fails); deepest {penMax * 1000f:0.0} mm; {pens}");
                 Log($"{id}: {pens}(the glove fit at load: {(F45Grips.SkinNotes.TryGetValue(id, out var sn) ? sn : "not run")}; build-time check of the pose's bones: {st.SideSummary})");
 
                 // a palmed pot still breaks when shot, and lets go of the hand. (3.2 dropped it from 3 m: H3VR's collision rule

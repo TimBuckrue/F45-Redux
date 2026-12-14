@@ -141,6 +141,8 @@ namespace Friendly45Range
         public float SideMul = 1f;           // 3.4: the side grips' GrabPoint.grabDistanceMul (SideMultiplier)
         public Vector3 SideBase;             // 3.5: the side grip's place before the glove fit (FitSideGrips)
         public bool SideBaseSet;
+        public Quaternion SideRotBase = Quaternion.identity;   // 3.6: the side grip's rotation before the glove fit
+        public bool SideRotBaseSet;
         public string SideMulNote = "";
     }
 
@@ -417,7 +419,18 @@ namespace Friendly45Range
             var radial = P - c; radial -= Vector3.Dot(radial, Yi) * Yi;
             float Rb = Mathf.Max(bb.extents.x, bb.extents.z);
             if (radial.magnitude < 0.01f) { how = $"the item's palm is {radial.magnitude * 1000f:0} mm from its axis: no side hold to copy"; return false; }
+            // 3.6: the outward direction is taken in the grab point's own mirror plane (its local y-z plane, which holds the
+            // bowl's axis): the left hand's pose is the right's mirror image through that plane, so with that plane put on
+            // the pot's radial plane both hands sit alike on the pot. 3.3-3.5 took the direction toward the right palm,
+            // 16 degrees off that plane, and the left hand then sat about 3.5 mm closer to the axis than the right
+            var mir = gr * Vector3.right; mir -= Vector3.Dot(mir, Yi) * Yi;
             var ui = radial.normalized;
+            if (mir.sqrMagnitude > 1e-6f)
+            {
+                mir.Normalize();
+                var inPlane = radial - Vector3.Dot(radial, mir) * mir;
+                if (inPlane.sqrMagnitude > 1e-6f) ui = inPlane.normalized;
+            }
             float S = s.Scale; Vector3 Y = s.Axis, U = s.Side;
             var edgeItem = new Vector3(c.x, bb.max.y, c.z) + ui * Rb;              // the bowl's rim, outer top edge
             var edgePot = S * (s.Center + s.RimTop * Y + s.RimRadius * U);         // the pot's
@@ -431,6 +444,19 @@ namespace Friendly45Range
                   $"({Rb * 2000f:0} mm across, {bb.size.y * 1000f:0} mm tall); pot wall taper {Mathf.Atan(s.WallSlope) * Mathf.Rad2Deg:0.#} deg; " +
                   $"the pose's right hand on the pot: deepest bone center {depth * 1000f:0} mm inside the pot's shell ({bone}), fingertips {fingersOut} outside the wall, thumb tip {thumbIn}";
             return true;
+        }
+
+        internal static string BoneName(int i) => i >= 0 && i < BoneNames.Length ? BoneNames[i] : "bone " + i;
+
+        /// <summary>which surface of the pot's shell a point inside it is nearest: the rim's top, the outer wall, the inner
+        /// wall, or the base</summary>
+        internal static string ShellWhere(PropShape s, Vector3 p)
+        {
+            var d = p / s.Scale - s.Center;
+            float a = Vector3.Dot(d, s.Axis), r = (d - a * s.Axis).magnitude;
+            float outer = s.OuterAt(a) - r, inner = s.InnerAt(a) >= 0f ? r - s.InnerAt(a) : float.MaxValue, top = s.Hi - a, bottom = a - s.Lo;
+            float m = Mathf.Min(Mathf.Min(outer, inner), Mathf.Min(top, bottom));
+            return m == top ? "under the rim's top" : m == outer ? "inside the outer wall" : m == inner ? "inside the inner wall" : "in the base";
         }
 
         static readonly int[] BoneParent = { 1, -1, 1, 2, 3, 4, 1, 6, 7, 8, 9, 1, 11, 12, 13, 14, 1, 16, 17, 18, 19, 1, 21, 22, 23, 24 };
@@ -609,37 +635,50 @@ namespace Friendly45Range
         // skin goes in more than 1 mm, the grips move by the smallest offset (up along the axis 0-15 mm, in or out 0-10 mm)
         // that clears both hands; logged. Done once per glove (again when the player changes gloves).
         object fittedGloves;
-        readonly Dictionary<string, Vector3> sideFit = new Dictionary<string, Vector3>();
+        readonly Dictionary<string, (Vector3 off, float ang)> sideFit = new Dictionary<string, (Vector3 off, float ang)>();
         internal static readonly Dictionary<string, string> SkinNotes = new Dictionary<string, string>();
 
-        static List<Vector3> SkinInPose(Gloves gl, Footlong.Input.XRHand hand, GrabPoint src)
+        /// <summary>the glove's skin (its vertices) and its 26 bones, posed with the grab point's hand pose, in the pose's
+        /// space (the grab point's frame); the glove's own bones are set, baked, and put back at once</summary>
+        static (List<Vector3> skin, Vector3[] bones) SkinInPose(Gloves gl, Footlong.Input.XRHand hand, GrabPoint src)
         {
             var pose = src.mainPose != null ? src.mainPose.GetHandPose(hand) : null;
             var bones = gl.GetBones(hand);
             var root = gl.GetRoot(hand);
-            if (pose == null || bones == null || bones.Length < 26 || root == null || pose.bonePositions == null || pose.bonePositions.Length < 26) return null;
-            var smr = root.GetComponentInChildren<SkinnedMeshRenderer>(true);
-            if (smr == null || bones[1] == null || bones[1].parent == null) return null;
+            if (pose == null || bones == null || bones.Length < 26 || root == null || pose.bonePositions == null || pose.bonePositions.Length < 26) return (null, null);
+            if (bones[1] == null || bones[1].parent == null) return (null, null);
             var lp = new Vector3[26]; var lq = new Quaternion[26];
-            for (int i = 0; i < 26; i++) { if (bones[i] == null) return null; lp[i] = bones[i].localPosition; lq[i] = bones[i].localRotation; }
+            for (int i = 0; i < 26; i++) { if (bones[i] == null) return (null, null); lp[i] = bones[i].localPosition; lq[i] = bones[i].localRotation; }
             var mesh = new Mesh();
-            var outp = new List<Vector3>();
+            var outp = new List<Vector3>(); var bp = new Vector3[26];
             try
             {
                 for (int i = 0; i < 26; i++) bones[i].SetLocalPositionAndRotation(pose.bonePositions[i], pose.boneRotations[i]);
-                smr.BakeMesh(mesh, false);
-                var M = Matrix4x4.TRS(smr.transform.position, smr.transform.rotation, Vector3.one);
                 var space = bones[1].parent;
-                foreach (var v in mesh.vertices) outp.Add(space.InverseTransformPoint(M.MultiplyPoint3x4(v)));
+                for (int i = 0; i < 26; i++) bp[i] = space.InverseTransformPoint(bones[i].position);
+                foreach (var smr in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                {
+                    if (smr == null || smr.sharedMesh == null) continue;
+                    smr.BakeMesh(mesh, false);
+                    var M = Matrix4x4.TRS(smr.transform.position, smr.transform.rotation, Vector3.one);
+                    foreach (var v in mesh.vertices) outp.Add(space.InverseTransformPoint(M.MultiplyPoint3x4(v)));
+                }
             }
             finally
             {
                 for (int i = 0; i < 26; i++) bones[i].SetLocalPositionAndRotation(lp[i], lq[i]);
                 UnityEngine.Object.Destroy(mesh);
             }
-            return outp;
+            return (outp.Count > 0 ? outp : null, bp);
         }
 
+        /// <summary>3.5-3.6: the side grips fitted to the glove the player wears. The skin of both hands, posed on side grip 0,
+        /// is measured against the pot's shell; when it goes in more than 1 mm, the grip is moved by the smallest change that
+        /// brings it least deep: up along the axis (0-15 mm), out or in (10 mm either way), and (3.6) turned about the rim's
+        /// tangent through the rim's outer top edge (12 degrees either way: the hand straddles the rim, thumb inside and
+        /// fingers outside, and where the pot's rim is thicker than the bowl's no shift clears both sides). Ranked by depth,
+        /// then by the size of the change (1 degree counted as 1 mm). Logged with where on the hand and the pot the
+        /// deepest point is.</summary>
         void FitSideGrips()
         {
             var p = Singleton<Player>.I;
@@ -653,42 +692,75 @@ namespace Friendly45Range
                 if (st.SideSource == null || !shapes.TryGetValue(kv.Key, out var shape)) continue;
                 try
                 {
-                    var skin = new[] { SkinInPose(gl, Footlong.Input.XRHand.Right, st.SideSource), SkinInPose(gl, Footlong.Input.XRHand.Left, st.SideSource) };
-                    if (skin[0] == null || skin[1] == null) { Note($"{kv.Key}: the glove's skin could not be posed; side grips left as they are"); continue; }
-                    if (!st.SideBaseSet) { st.SideBase = st.SidePosition; st.SideBaseSet = true; }
-                    var U = st.SideBase - Vector3.Dot(st.SideBase, st.Axis) * st.Axis; U = U.sqrMagnitude > 1e-8f ? U.normalized : shape.Side;
-                    // only the skin within 25 mm of the shell can reach it within the offsets tried
-                    var near = new[] { new List<Vector3>(), new List<Vector3>() };
-                    for (int h = 0; h < 2; h++) foreach (var v in skin[h]) { var q = st.SideBase + st.SideRotation * v; if (ShellDepth(shape, q, 0.025f) > 0f) near[h].Add(q); }
-                    float Depth(Vector3 off, out string where)
+                    var R = SkinInPose(gl, Footlong.Input.XRHand.Right, st.SideSource);
+                    var L = SkinInPose(gl, Footlong.Input.XRHand.Left, st.SideSource);
+                    if (R.skin == null || L.skin == null) { Note($"{kv.Key}: the glove's skin could not be posed; side grips left as they are"); continue; }
+                    var skin = new[] { R.skin, L.skin }; var bones = new[] { R.bones, L.bones };
+                    var basePos = st.SideBase; var baseRot = st.SideRotBaseSet ? st.SideRotBase : st.SideRotation;
+                    if (!st.SideRotBaseSet) { st.SideRotBase = baseRot; st.SideRotBaseSet = true; }
+                    var U = basePos - Vector3.Dot(basePos, st.Axis) * st.Axis; U = U.sqrMagnitude > 1e-8f ? U.normalized : shape.Side;
+                    var T = Vector3.Cross(st.Axis, U).normalized;                       // the rim's tangent at the grip
+                    var E = shape.Scale * (shape.Center + shape.RimTop * shape.Axis + shape.RimRadius * U);   // the rim's outer top edge
+                    // the skin that can reach the shell within the changes tried
+                    var near = new[] { new List<(Vector3 q, int v)>(), new List<(Vector3 q, int v)>() };
+                    for (int h = 0; h < 2; h++)
+                        for (int i = 0; i < skin[h].Count; i++) { var q = basePos + baseRot * skin[h][i]; if (ShellDepth(shape, q, 0.045f) > 0f) near[h].Add((q, i)); }
+                    // the search reads every third vertex (about 1 cm apart; under a second at load), the results all of them
+                    float Depth(Vector3 off, float ang, out int hand, out Vector3 atQ, out int atV, int stride = 1)
                     {
-                        float worst = 0f; where = "none";
+                        float worst = 0f; hand = -1; atQ = Vector3.zero; atV = -1;
+                        var tilt = Quaternion.AngleAxis(ang, T);
                         for (int h = 0; h < 2; h++)
-                            foreach (var q in near[h])
+                            for (int j = 0; j < near[h].Count; j += stride)
                             {
-                                float d = ShellDepth(shape, q + off);
-                                if (d > worst) { worst = d; where = h == 0 ? "right" : "left"; }
+                                var (q, v) = near[h][j];
+                                var w = E + tilt * (q + off - E);
+                                float d = ShellDepth(shape, w);
+                                if (d > worst) { worst = d; hand = h; atQ = w; atV = v; }
                             }
                         return worst;
                     }
-                    float d0 = Depth(Vector3.zero, out var w0);
-                    var best = Vector3.zero; float bestD = d0; string bw = w0;
+                    string Where(int h, Vector3 q, int v)
+                    {
+                        if (h < 0) return "nowhere";
+                        var pv = skin[h][v]; int nb = 0; float bd = float.MaxValue;
+                        for (int i = 0; i < 26; i++) { float dd = (bones[h][i] - pv).sqrMagnitude; if (dd < bd) { bd = dd; nb = i; } }
+                        return $"{(h == 0 ? "right" : "left")} hand, near its {BoneName(nb)}, {ShellWhere(shape, q)}";
+                    }
+                    float d0 = Depth(Vector3.zero, 0f, out var h0, out var q0, out var v0);
+                    string w0 = Where(h0, q0, v0);
+                    float bestD = Depth(Vector3.zero, 0f, out _, out _, out _, 3), bestCost = 0f, bestAng = 0f; var bestOff = Vector3.zero;
                     if (d0 > 0.001f)
                     {
-                        float bestCost = float.MaxValue;
-                        for (int lift = 0; lift <= 15; lift++)
-                            for (int rad = -10; rad <= 10; rad += 2)
-                            {
-                                var off = st.Axis * (lift * 0.001f) + U * (rad * 0.001f);
-                                float cost = off.magnitude;
-                                if (cost >= bestCost) continue;
-                                float d = Depth(off, out var w);
-                                if (d <= 0.001f) { bestCost = cost; best = off; bestD = d; bw = w; }
-                            }
-                        if (bestCost == float.MaxValue) bestD = d0;          // nothing clears: leave the grip where it is
+                        // coarse grid, then a finer one around the best
+                        void Try(float lift, float rad, float ang)
+                        {
+                            var off = st.Axis * lift + U * rad;
+                            float cost = off.magnitude * 1000f + Mathf.Abs(ang);
+                            float d = Depth(off, ang, out _, out _, out _, 3);
+                            // the shallowest wins; within 0.3 mm of it, the smaller change
+                            if (d < bestD - 0.0003f || (Mathf.Abs(d - bestD) <= 0.0003f && cost < bestCost)) { bestD = d; bestCost = cost; bestOff = off; bestAng = ang; }
+                        }
+                        bestCost = 0f;
+                        for (float ang = -12f; ang <= 12.01f; ang += 4f)
+                            for (float lift = 0f; lift <= 0.0151f; lift += 0.003f)
+                                for (float rad = -0.010f; rad <= 0.0101f; rad += 0.004f)
+                                    Try(lift, rad, ang);
+                        var c = bestOff; float ca = bestAng;
+                        for (float da = -2f; da <= 2.01f; da += 1f)
+                            for (float dl = -0.0015f; dl <= 0.00151f; dl += 0.0015f)
+                                for (float dr = -0.002f; dr <= 0.00201f; dr += 0.002f)
+                                {
+                                    float lift = Vector3.Dot(c, st.Axis) + dl, rad = Vector3.Dot(c, U) + dr, ang = ca + da;
+                                    if (lift < 0f || lift > 0.015f || Mathf.Abs(rad) > 0.010f || Mathf.Abs(ang) > 12f) continue;
+                                    Try(lift, rad, ang);
+                                }
                     }
-                    st.SidePosition = st.SideBase + best;
-                    sideFit[kv.Key] = best;
+                    bestD = Depth(bestOff, bestAng, out var h1, out var q1, out var v1);
+                    var tiltBest = Quaternion.AngleAxis(bestAng, T);
+                    st.SidePosition = E + tiltBest * (basePos + bestOff - E);
+                    st.SideRotation = tiltBest * baseRot;
+                    sideFit[kv.Key] = (bestOff, bestAng);
                     SideMultiplier(st);
                     int n = 0;
                     foreach (var g in registered)
@@ -701,13 +773,15 @@ namespace Friendly45Range
                             if (!int.TryParse(gp.name.Substring("F45 grip side ".Length), out var k)) continue;
                             var around = Quaternion.AngleAxis(360f * k / st.SideCopies, st.Axis);
                             gp.transform.localPosition = around * st.SidePosition / S;
+                            gp.transform.localRotation = around * st.SideRotation;
                             gp.grabDistanceMul = st.SideMul;
                             n++;
                         }
                     }
-                    string note = $"glove skin ({skin[0].Count}/{skin[1].Count} vertices) in the side pose: deepest {d0 * 1000f:0.0} mm inside the pot's shell ({w0} hand)" +
-                                  (best == Vector3.zero ? (d0 > 0.001f && bestD > 0.001f ? "; no offset within 15 mm up and 10 mm in or out clears it: left as it is" : "; clear") :
-                                   $"; side grips moved {Vector3.Dot(best, st.Axis) * 1000f:0} mm up and {Vector3.Dot(best, U) * 1000f:0} mm out: deepest now {bestD * 1000f:0.0} mm ({bw})") +
+                    bool moved = bestOff != Vector3.zero || bestAng != 0f;
+                    string note = $"glove skin ({skin[0].Count}/{skin[1].Count} vertices) on side grip 0: deepest {d0 * 1000f:0.0} mm inside the pot's shell ({w0})" +
+                                  (!moved ? (d0 > 0.001f ? "; no change within 15 mm up, 10 mm in or out, and 12 degrees about the rim makes it shallower: left as it is" : "; clear") :
+                                   $"; side grips moved {Vector3.Dot(bestOff, st.Axis) * 1000f:0.#} mm up, {Vector3.Dot(bestOff, U) * 1000f:0.#} mm out, turned {bestAng:0} degrees about the rim's tangent (positive: fingers {(Vector3.Dot(Quaternion.AngleAxis(1f, T) * (-st.Axis), U) > 0f ? "out" : "in")}): deepest now {bestD * 1000f:0.0} mm ({Where(h1, q1, v1)})") +
                                   $"; {st.SideMulNote}";
                     SkinNotes[kv.Key] = note;
                     Note($"{kv.Key}: {note}; set on {n} side grab point(s)");
@@ -844,7 +918,16 @@ namespace Friendly45Range
                 {
                     st.SideSource = ssrc; st.SidePosition = spos; st.SideRotation = srot; st.SideCopies = rec.SideCopies;
                     st.SideBase = spos; st.SideBaseSet = true;
-                    if (sideFit.TryGetValue(id, out var fitOff)) st.SidePosition = spos + fitOff;
+                    st.SideRotBase = srot; st.SideRotBaseSet = true;
+                    if (sideFit.TryGetValue(id, out var fit))
+                    {
+                        var Uf = spos - Vector3.Dot(spos, axis.normalized) * axis.normalized; Uf = Uf.sqrMagnitude > 1e-8f ? Uf.normalized : shape.Side;
+                        var Tf = Vector3.Cross(axis.normalized, Uf).normalized;
+                        var Ef = shape.Scale * (shape.Center + shape.RimTop * shape.Axis + shape.RimRadius * Uf);
+                        var tf = Quaternion.AngleAxis(fit.ang, Tf);
+                        st.SidePosition = Ef + tf * (spos + fit.off - Ef);
+                        st.SideRotation = tf * srot;
+                    }
                     SideMultiplier(st);
                     st.SideSummary = $"{rec.SideItem}/{ssrc.name} (pose {ssrc.mainPose.name}) x {rec.SideCopies}: {shw}; {st.SideMulNote}";
                 }

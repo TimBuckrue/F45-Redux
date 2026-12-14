@@ -17,7 +17,7 @@ float4 _F45RayX;       // xyz: world ray change per unit of ndc.x
 float4 _F45RayY;       // xyz: world ray change per unit of ndc.y
 float4 _F45Screen;     // x, y: depth texture size in pixels; z, w: 1 / size
 float4 _F45ZParams;    // x, y: 1 / eyeDepth = x * raw + y; z: ndc.y sign; w: raw depth of the far plane (cleared value)
-float4 _F45NormalMode; // x: 0 normal; 1: 3.1's pixel normals everywhere; 2: mark the pixels that fall back to them (self-test pictures)
+float4 _F45NormalMode; // x: 0 normal; 1: 3.1's pixel normals everywhere; 2: mark the pixels that fall back to them; 3: world up everywhere (self-test pictures)
 static bool g_F45Fallback = false;   // set by F45Normal: this pixel's normal is 3.1's pixel normal
 
 struct F45V
@@ -112,12 +112,18 @@ float3 F45NormalPixel(int2 p, float3 rel, float z)
 // four samples must lie on their plane through the center within 12 mm plus 3 % of their distance from it (the ground's
 // layers lie up to 4.5 mm apart); otherwise both spacings are halved, twice, and then 3.1's pixel normal is used
 // (object edges, small or strongly curved objects). One exit, so the compiler sees the result set on every path.
-// _F45NormalMode.x 1 forces 3.1's normal everywhere, 2 marks the fallback pixels (the self-test's pictures).
+// _F45NormalMode.x 1 forces 3.1's normal everywhere, 2 marks the fallback pixels, 3 uses world up everywhere (the
+// self-test's pictures).
 float3 F45Normal(int2 p, float3 rel, float z)
 {
     float3 result = float3(0.0, 1.0, 0.0);
     bool found = false;
-    if (_F45NormalMode.x <= 0.5 || _F45NormalMode.x > 1.5)
+    if (_F45NormalMode.x > 2.5)
+    {
+        result = float3(0.0, 1.0, 0.0);   // the self-test's control picture: the flat ground's true normal
+        found = true;
+    }
+    else if (_F45NormalMode.x <= 0.5 || _F45NormalMode.x > 1.5)
     {
         // across the view a pixel spans z x the ray's width (no foreshortening on the ground); down the screen the
         // shorter of the two one-pixel steps, so that a layer's depth jump on one side does not count
