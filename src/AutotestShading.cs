@@ -1,0 +1,589 @@
+// Self-test, 3.1: the Post Processing choice, real-time sun shadows, and ambient occlusion (notes\DESIGN.md 3.1,
+// "Self-test"). Every picture is a normal autotest picture (pictures folder) with readings at chosen world points.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+
+namespace Friendly45Range
+{
+    public partial class Autotest
+    {
+        internal struct PicStats
+        {
+            public double mean, sat, p99, p1, r, g, b;
+            public override string ToString() => $"mean {mean * 255:F1}/255, saturation {sat:F3}, black point (1st percentile) {p1 * 255:F0}/255, white point (99th percentile) {p99 * 255:F0}/255, RGB mean ({r * 255:F0}, {g * 255:F0}, {b * 255:F0})";
+        }
+
+        PicStats lastStats;
+        // the last picture's pixels (bottom row first, as ReadPixels) and its view-projection, for reading any world point
+        Color32[] lastPixels;
+        Matrix4x4 lastVP;
+        int lastW, lastH;
+
+        static bool ToPixel(Matrix4x4 vp, int w, int h, Vector3 p, out Vector2 s)
+        {
+            var c = vp * new Vector4(p.x, p.y, p.z, 1f);
+            s = default;
+            if (c.w <= 1e-4f) return false;
+            s = new Vector2((c.x / c.w * 0.5f + 0.5f) * w, (c.y / c.w * 0.5f + 0.5f) * h);
+            return s.x >= 3 && s.y >= 3 && s.x < w - 3 && s.y < h - 3;
+        }
+
+        /// <summary>the pixels within `radius` meters of `at` (in the picture) that got brighter by 16/255 or more between
+        /// two pictures from the same view: their count, their mean brightening, and the peak</summary>
+        static (int area, double mean, double peak) MistBlob(Color32[] before, Color32[] after, Matrix4x4 vp, int w, int h, Vector3 at, float radius)
+        {
+            if (before == null || after == null || before.Length != after.Length || !ToPixel(vp, w, h, at, out var c)) return (0, 0, 0);
+            float rpx = ToPixel(vp, w, h, at + Vector3.up * radius, out var top) ? Vector2.Distance(c, top) : 60f;
+            int area = 0; double sum = 0, peak = 0;
+            for (int y = Mathf.Max(0, (int)(c.y - rpx)); y < Mathf.Min(h, (int)(c.y + rpx) + 1); y++)
+                for (int x = Mathf.Max(0, (int)(c.x - rpx)); x < Mathf.Min(w, (int)(c.x + rpx) + 1); x++)
+                {
+                    if ((x - c.x) * (x - c.x) + (y - c.y) * (y - c.y) > rpx * rpx) continue;
+                    Color32 a = before[y * w + x], b2 = after[y * w + x];
+                    double d = (0.2126 * (b2.r - a.r) + 0.7152 * (b2.g - a.g) + 0.0722 * (b2.b - a.b));
+                    if (d >= 16.0) { area++; sum += d; if (d > peak) peak = d; }
+                }
+            return (area, area > 0 ? sum / area : 0, peak);
+        }
+
+        static double WindowLum(Color32[] px, int w, int h, Vector2 s, int r)
+        {
+            double sum = 0; int n = 0;
+            for (int y = (int)s.y - r; y <= (int)s.y + r; y++)
+                for (int x = (int)s.x - r; x <= (int)s.x + r; x++)
+                {
+                    if (x < 0 || y < 0 || x >= w || y >= h) continue;
+                    var q = px[y * w + x];
+                    sum += 0.2126 * q.r + 0.7152 * q.g + 0.0722 * q.b; n++;
+                }
+            return n > 0 ? sum / n : -1;
+        }
+
+        // ---- the probe: a near-vertical picture pair (sun shadows off, then High) over an area; "sunlit" is read from
+        // the rendered High/Off ratio there (the leaves that shade most of the ground have no colliders, so physics
+        // cannot tell; round 3's canopy model missed real canopies)
+        Color32[] probeOff, probeHigh;
+        Matrix4x4 probeVP;
+        int probeW, probeH;
+
+        // where to probe for open ground: the open points the frame/trunk checks already proved sunlit, then the lane
+        // downrange of the spawn and the clay-thrower pad, then open-ground candidates; at least 4 m apart
+        List<Vector3> ProbeCenters(LevelBuilder b, Vector3 sp, Vector3 L, Vector3 side, List<Vector3> known)
+        {
+            var list = new List<Vector3>();
+            void Add(Vector3 p)
+            {
+                if (!b.GroundBelow(p, out var y)) return;
+                p.y = y + 0.01f;
+                if (list.Any(x => (x - p).sqrMagnitude < 16f)) return;
+                list.Add(p);
+            }
+            foreach (var k in known) Add(k);
+            foreach (float z in new[] { 6f, 12f, 18f, 24f }) Add(sp + new Vector3(0f, 0f, z));
+            Add(new Vector3(6.4f, sp.y, 4.4f));
+            foreach (var c in OpenGroundCandidates(b, sp, L, side, 6)) Add(c);
+            return list;
+        }
+
+        /// <summary>the ground point within `radius` of `center` (0.5 m grid) nearest to it for which `ok` holds</summary>
+        static bool ProbeSearch(LevelBuilder b, Vector3 center, float radius, Func<Vector3, bool> ok, out Vector3 found)
+        {
+            found = center;
+            float bd = float.MaxValue;
+            for (float dz = -radius; dz <= radius; dz += 0.5f)
+                for (float dx = -radius; dx <= radius; dx += 0.5f)
+                {
+                    float d2 = dx * dx + dz * dz;
+                    if (d2 > radius * radius || d2 >= bd) continue;
+                    var g = center + new Vector3(dx, 0f, dz);
+                    if (!b.GroundBelow(g, out var gy) || Mathf.Abs(gy - center.y) > 1.5f) continue;
+                    g.y = gy + 0.01f;
+                    if (!ok(g)) continue;
+                    bd = d2; found = g;
+                }
+            return bd < float.MaxValue;
+        }
+
+        static bool GroundAt(LevelBuilder b, Vector3 p, out Vector3 g)
+        {
+            g = p;
+            if (!b.GroundBelow(p, out var y)) return false;
+            g.y = y + 0.01f;
+            return true;
+        }
+
+        static bool SunRayClear(Vector3 p, Vector3 L) => !Physics.Raycast(p + L * 0.05f, L, 300f, ~0, QueryTriggerInteraction.Ignore);
+
+        IEnumerator Probe(LevelBuilder b, string name, Vector3 center, string post, float height = 9f)
+        {
+            var from = center + new Vector3(0f, height, -height * 0.28f);
+            yield return StartCoroutine(SetGraphics("Low", false, post));
+            yield return StartCoroutine(Picture(b, name + "_off", from, center, 70f));
+            probeOff = lastPixels;
+            yield return StartCoroutine(SetGraphics("High", false, post));
+            yield return StartCoroutine(Picture(b, name + "_high", from, center, 70f));
+            probeHigh = lastPixels; probeVP = lastVP; probeW = lastW; probeH = lastH;
+        }
+
+        /// <summary>High/Off brightness at a world point in the last probe (7 x 7 pixels); -1 when not in view</summary>
+        double ProbeRatio(Vector3 p)
+        {
+            if (probeOff == null || probeHigh == null || !ToPixel(probeVP, probeW, probeH, p, out var s)) return -1;
+            double off = WindowLum(probeOff, probeW, probeH, s, 3), high = WindowLum(probeHigh, probeW, probeH, s, 3);
+            return off > 2 ? high / off : -1;
+        }
+
+        bool ProbeSunlit(Vector3 p) { double r = ProbeRatio(p); return r >= 0.95 && r <= 1.05; }
+
+        internal static PicStats ImgStats(Color32[] px)
+        {
+            var s = new PicStats();
+            if (px == null || px.Length == 0) return s;
+            var hist = new int[256];
+            double sum = 0, sat = 0, r = 0, g = 0, b = 0;
+            foreach (var q in px)
+            {
+                double l = (0.2126 * q.r + 0.7152 * q.g + 0.0722 * q.b) / 255.0;
+                sum += l; r += q.r; g += q.g; b += q.b;
+                int mx = Math.Max(q.r, Math.Max(q.g, q.b)), mn = Math.Min(q.r, Math.Min(q.g, q.b));
+                sat += mx > 0 ? (mx - mn) / (double)mx : 0;
+                hist[Mathf.Clamp((int)(l * 255 + 0.5), 0, 255)]++;
+            }
+            int n = px.Length, acc = 0, p99 = 255, p1 = -1;
+            for (int i = 0; i < 256; i++) { acc += hist[i]; if (p1 < 0 && acc >= n * 0.01) p1 = i; if (acc >= n * 0.99) { p99 = i; break; } }
+            s.mean = sum / n; s.sat = sat / n; s.p99 = p99 / 255.0; s.p1 = Math.Max(0, p1) / 255.0; s.r = r / n / 255; s.g = g / n / 255; s.b = b / n / 255;
+            return s;
+        }
+
+        // log lines this stage causes: shader, RenderGraph, render-pass, or null-reference errors and warnings
+        readonly List<string> shadingLog = new List<string>();
+
+        void OnShadingLog(string msg, string stack, LogType type)
+        {
+            if (type == LogType.Log || msg == null) return;
+            if (msg.IndexOf("Shader", StringComparison.OrdinalIgnoreCase) >= 0 || msg.IndexOf("RenderGraph", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                msg.IndexOf("Render Graph", StringComparison.OrdinalIgnoreCase) >= 0 || msg.IndexOf("Render Pass", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                msg.IndexOf("RenderPass", StringComparison.OrdinalIgnoreCase) >= 0 || msg.IndexOf("NullReference", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                msg.IndexOf("F45", StringComparison.Ordinal) >= 0 || type == LogType.Exception)
+                if (shadingLog.Count < 50) shadingLog.Add($"[{type}] {msg.Split('\n')[0]}");
+        }
+
+        IEnumerator SetGraphics(string shadow, bool ao, string post, int frames = 4)
+        {
+            if (F45Graphics.CfgShadow.Value != shadow) F45Graphics.CfgShadow.Value = shadow;
+            if (F45Graphics.CfgAo.Value != ao) F45Graphics.CfgAo.Value = ao;
+            if (F45Graphics.CfgPost.Value != post) F45Graphics.CfgPost.Value = post;
+            for (int i = 0; i < frames; i++) yield return null;
+        }
+
+        IEnumerator ShadingChecks(LevelBuilder b)
+        {
+            bool night = b.Variant == "night";
+            string s0 = F45Graphics.CfgShadow.Value, p0 = F45Graphics.CfgPost.Value; bool a0 = F45Graphics.CfgAo.Value;
+            shadingLog.Clear();
+            Application.logMessageReceived += OnShadingLog;
+            GameObject cube = null;
+            try
+            {
+                var sp = b.SpawnPos;
+                Log("shading: bundle " + F45Shading.BundleState);
+                Log("shading: " + F45Shading.Status + "; post-processing: " + F45PostFx.Status);
+
+                // ---- post-processing: H3VR2 vs H3VR, compared with H3VR's own thumbnail of this level
+                var from = sp + new Vector3(0f, 1.7f, 0f);
+                var to = sp + new Vector3(0f, 1.2f, 25f);
+                yield return StartCoroutine(SetGraphics(s0, false, "H3VR2"));
+                bool noVolume = F45PostFx.Active == null;
+                yield return StartCoroutine(Picture(b, "post_h3vr2", from, to, 70f));
+                var stH2 = lastStats;
+                yield return StartCoroutine(SetGraphics(s0, false, "H3VR"));
+                var vol = F45PostFx.Active;
+                var stack = VolumeManager.instance.stack;
+                var tmMode = stack?.GetComponent<Tonemapping>()?.mode.value.ToString() ?? "?";
+                var ca = stack?.GetComponent<ColorAdjustments>();
+                var wbc = stack?.GetComponent<WhiteBalance>();
+                var bloom = stack?.GetComponent<Bloom>();
+                yield return StartCoroutine(Picture(b, "post_h3vr", from, to, 70f));
+                var stH1 = lastStats;
+                string thumbFile = Path.Combine(Plugin.CacheDir ?? ".", night ? "thumb_night.png" : "thumb_day.png");
+                string thumb = "no thumbnail";
+                PicStats stT = default;
+                if (File.Exists(thumbFile))
+                {
+                    var t = new Texture2D(2, 2);
+                    try { if (t.LoadImage(File.ReadAllBytes(thumbFile))) { stT = ImgStats(t.GetPixels32()); thumb = stT.ToString(); } }
+                    finally { Destroy(t); }
+                }
+                Check("Post Processing H3VR: H3VR's grading volume in the level, H3VR2: none",
+                      noVolume && vol != null && vol.isGlobal && Mathf.Approximately(vol.priority, F45PostFx.Priority) && Math.Abs(stH1.mean - stH2.mean) + Math.Abs(stH1.sat - stH2.sat) > 0.005,
+                      $"H3VR2: volume {(noVolume ? "none" : "present")}, {stH2}; H3VR: volume {(vol != null ? $"{vol.name} layer {vol.gameObject.layer} priority {vol.priority}" : "none")}, {stH1}; " +
+                      $"camera stack: tonemapping {tmMode}, exposure {ca?.postExposure.value}, contrast {ca?.contrast.value}, saturation {ca?.saturation.value}, temperature {wbc?.temperature.value}, " +
+                      $"bloom intensity {bloom?.intensity.value:F3} threshold {bloom?.threshold.value} scatter {bloom?.scatter.value:F2} levels {bloom?.maxIterations.value}");
+                // round 1: URP's LDR grading after ACES lifted black to about 24/255 and drained the night's color. H3VR's own
+                // order keeps the blacks where H3VR2's tone curve has them and the night's saturation near H3VR2's
+                // like for like (same view, same shadows): the H3VR2 picture's black point carried through both tone curves
+                // (offline table of H3VR's curve against H3VR2's GT, for gray; DESIGN.md 3.1 round 3). H3VR's curve shows
+                // dark values brighter than GT does, so a higher black point is expected; round 1's LDR lift was +20 more
+                double predP1 = ToneMap(stH2.p1 * 255, night) / 255;
+                Check("Post Processing H3VR keeps H3VR's black level and color (grading in H3VR's order)",
+                      Math.Abs(stH1.p1 - predP1) <= 6.0 / 255 && stH1.sat >= 0.7 * stH2.sat,
+                      $"{(F45PostFx.Exact ? "exact (grading pass, " + F45PostFx.GradeDraws + " draws so far)" : "fitted URP values (no grading pass)")}, exposure {F45PostFx.Exposure:+0.00;-0.00} EV; " +
+                      $"black point H3VR {stH1.p1 * 255:F0}/255, H3VR2 {stH2.p1 * 255:F0}/255, H3VR's curve predicts {predP1 * 255:F0}/255 from it (pass: within 6); saturation {stH1.sat:F3} vs {stH2.sat:F3} (pass: at least 0.7 x)");
+                Log($"post-processing vs H3VR's own thumbnail ({Path.GetFileName(thumbFile)}: {thumb}): H3VR2 picture mean {(stH2.mean - stT.mean) * 255:+0.0;-0.0}/255, saturation {stH2.sat - stT.sat:+0.000;-0.000}, white point {(stH2.p99 - stT.p99) * 255:+0;-0}; " +
+                    $"H3VR picture mean {(stH1.mean - stT.mean) * 255:+0.0;-0.0}/255, saturation {stH1.sat - stT.sat:+0.000;-0.000}, white point {(stH1.p99 - stT.p99) * 255:+0;-0} (a sanity measure only: different views)");
+                Log("post-processing volumes: " + F45PostFx.DescribeVolumes());
+
+                // ---- the shader bundle
+                Check("shader bundle loaded and its shaders supported", F45Shading.ShadowsAvailable && F45Shading.AoAvailable, F45Shading.BundleState);
+                if (!F45Shading.ShadowsAvailable && !F45Shading.AoAvailable) { Log("shadow and AO checks skipped: no usable shader bundle"); yield break; }
+
+                var sun = RenderSettings.sun;
+                bool shadowsHere = sun != null && (!night || F45Graphics.NightShadows);
+                Vector3 L = sun != null ? -sun.transform.forward : Vector3.up;
+                Log($"sun {(sun != null ? sun.name : "none")}: toward the sun {L}, color x intensity {F45Shading.SunColor()}; ambient up {F45Shading.EvalPoly(Vector3.up)} (Unity {Env.Eval(RenderSettings.ambientProbe, Vector3.up)}), down {F45Shading.EvalPoly(Vector3.down)} (Unity {Env.Eval(RenderSettings.ambientProbe, Vector3.down)})");
+
+                // ---- frame time per setting
+                var times = new List<string>();
+                foreach (var (sh, ao) in new[] { ("Low", false), ("Medium", false), ("High", false), ("Ultra", false), ("High", true), ("Low", true) })
+                {
+                    if (!F45Shading.AoAvailable && ao) continue;
+                    yield return StartCoroutine(SetGraphics(sh, ao, p0, 30));
+                    float sum = 0, mx = 0; int fr = 0; float until = Time.realtimeSinceStartup + 2f;
+                    while (Time.realtimeSinceStartup < until) { yield return null; float dt = Time.unscaledDeltaTime; sum += dt; fr++; if (dt > mx) mx = dt; }
+                    times.Add($"{sh}{(ao ? " + AO" : "")} {sum / Math.Max(1, fr) * 1000f:F2} ms (worst {mx * 1000f:F1})");
+                }
+                Check("frame time per setting", times.Count > 0, string.Join(", ", times) + $" (desktop window, no headset; {F45Pass.TargetInfo})");
+
+                var knownSunlit = new List<Vector3>();   // open points the shadow checks proved sunlit (reused below)
+                if (shadowsHere && F45Shading.ShadowsAvailable)
+                {
+                    // ---- a point in the shadow of a level object (geometry: its sun ray hits the object) and sunlit ground
+                    // next to it (the probe: High/Off about 1 there in a near-vertical picture pair)
+                    var pairs = new List<(string, Vector3, Vector3, string)>();
+                    foreach (bool frames in new[] { true, false })
+                    {
+                        string tag = frames ? "frames" : "trees";
+                        var cands = ShadowCandidates(b, sp, L, frames, 4);
+                        bool got = false;
+                        for (int ci = 0; ci < cands.Count && !got; ci++)
+                        {
+                            var (g, what) = cands[ci];
+                            yield return StartCoroutine(Probe(b, $"shadow_{tag}_probe{ci + 1}", g, p0));
+                            double rp = ProbeRatio(g);
+                            if (rp < 0 || rp > 0.85) { Log($"shadow candidate {tag} {ci + 1} at {g} ({what}): High/Off {rp:F2} in the probe, not in shadow there; next"); continue; }
+                            if (!ProbeOpenNear(b, g, L, out var q)) { Log($"shadow candidate {tag} {ci + 1} at {g} ({what}): no sunlit ground within 5 m in the probe; next"); continue; }
+                            pairs.Add((tag, g, q, $"{what}; probe High/Off {rp:F2} at the shadow point, {ProbeRatio(q):F2} at the open point"));
+                            knownSunlit.Add(q);
+                            got = true;
+                        }
+                        if (!got) Log($"no {tag} shadow pair: {cands.Count} candidate(s) tried");
+                    }
+                    if (pairs.Count == 0) Check("a shadowed and a sunlit ground point found", false, "no level object between the ground and the sun within 40 m of the spawn had sunlit ground next to its shadow");
+                    foreach (var (tag, p, q, what) in pairs)
+                    {
+                        var mid = (p + q) * 0.5f;
+                        var away = new Vector3(-L.x, 0f, -L.z).normalized;
+                        float sep = Vector3.Distance(p, q);
+                        var camPos = mid + away * (3.5f + sep) + Vector3.up * (2.6f + 0.5f * sep);
+                        var ratios = new Dictionary<string, (double s, double o)>();
+                        foreach (var level in new[] { "Low", "High", "Ultra" })
+                        {
+                            yield return StartCoroutine(SetGraphics(level, false, p0));
+                            readings = new List<(string, List<Vector3>)> { ("shadow", new List<Vector3> { p }), ("open", new List<Vector3> { q }) };
+                            yield return StartCoroutine(Picture(b, $"shadow_{tag}_{level.ToLowerInvariant()}", camPos, mid, 55f));
+                            readings = null;
+                            lastReadings.TryGetValue("shadow", out var rs); lastReadings.TryGetValue("open", out var ro);
+                            ratios[level] = (rs, ro);
+                        }
+                        double rOff = ratios["Low"].o > 0 ? ratios["Low"].s / ratios["Low"].o : -1;
+                        double rHigh = ratios["High"].o > 0 ? ratios["High"].s / ratios["High"].o : -1;
+                        double rUltra = ratios["Ultra"].o > 0 ? ratios["Ultra"].s / ratios["Ultra"].o : -1;
+                        double openHigh = ratios["Low"].o > 0 ? ratios["High"].o / ratios["Low"].o : -1;
+                        string detail = $"{what}: shadow point {p}, open point {q}; shadow/open Off {rOff:F3}, High {rHigh:F3}, Ultra {rUltra:F3} (pass: High and Ultra under 0.8 x Off); open ground High/Off {openHigh:F3} (pass 0.93-1.07: no acne in the sun)";
+                        Check($"sun shadow of {(tag == "frames" ? "a target frame or prop" : "a tree trunk")} on the ground", rOff > 0 && rHigh > 0 && rHigh < 0.8 * rOff && rUltra > 0 && rUltra < 0.8 * rOff && openHigh > 0.93 && openHigh < 1.07, detail);
+                        if (tag == pairs[0].Item1)
+                        {
+                            // stereo sanity: two eyes 64 mm apart must both see the shadow at the same world point
+                            yield return StartCoroutine(SetGraphics("High", false, p0));
+                            var right = Vector3.Cross(Vector3.up, (mid - camPos).normalized).normalized;
+                            var eyes = new List<double>();
+                            foreach (var sgn in new[] { -1f, 1f })
+                            {
+                                readings = new List<(string, List<Vector3>)> { ("shadow", new List<Vector3> { p }), ("open", new List<Vector3> { q }) };
+                                yield return StartCoroutine(Picture(b, $"shadow_{tag}_eye{(sgn < 0 ? "L" : "R")}", camPos + right * (0.032f * sgn), mid + right * (0.032f * sgn), 55f));
+                                readings = null;
+                                lastReadings.TryGetValue("shadow", out var es); lastReadings.TryGetValue("open", out var eo);
+                                eyes.Add(eo > 0 ? es / eo : -1);
+                            }
+                            // what this is about: both eyes put the shadow on the same world point (their readings agree)
+                            bool agree = eyes.All(e => e > 0) && Math.Abs(eyes[0] - eyes[1]) <= 0.06 * Math.Max(eyes[0], eyes[1]);
+                            Check("the shadow stays on its world point for two eye positions", agree,
+                                  $"shadow/open left {eyes[0]:F3}, right {eyes[1]:F3} (pass: within 6 % of each other; Off {rOff:F3}, High from the middle {rHigh:F3}); each picture reconstructs positions from its own view matrices");
+                        }
+                    }
+
+                    // ---- a moving object's shadow moves
+                    var mat = b.OpaqueMaterial();
+                    var side = Vector3.Cross(Vector3.up, new Vector3(L.x, 0f, L.z).normalized).normalized;
+                    if (side.sqrMagnitude < 0.5f) side = Vector3.right;
+                    bool spotsOk = false; Vector3 g1 = sp, g2 = sp;
+                    // round 4 probed six fixed spots and found none; now each probe's whole area (5 m around its center)
+                    // is searched for two sunlit spots 3 m apart, starting where the shadow checks already found sunlight
+                    var openCands = ProbeCenters(b, sp, L, side, knownSunlit);
+                    int probed = 0;
+                    for (int ci = 0; ci < openCands.Count && !spotsOk && mat != null && probed < 8; ci++, probed++)
+                    {
+                        var center = openCands[ci];
+                        yield return StartCoroutine(Probe(b, $"moving_shadow_probe{ci + 1}", center, p0, 11f));
+                        spotsOk = ProbeSearch(b, center, 5f, g =>
+                                      GroundAt(b, g + side * 3f, out var h) && Mathf.Abs(h.y - g.y) < 0.4f &&
+                                      ProbeSunlit(g) && ProbeSunlit(h) && ProbeSunlit(g + side * 1.5f) && SunRayClear(g, L) && SunRayClear(h, L),
+                                  out g1);
+                        if (spotsOk) GroundAt(b, g1 + side * 3f, out g2);
+                        else Log($"moving-shadow probe {ci + 1} around {center}: no two sunlit spots 3 m apart; next");
+                    }
+                    if (spotsOk)
+                    {
+                        cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                        cube.name = "F45 autotest shadow cube";
+                        Destroy(cube.GetComponent<Collider>());
+                        cube.layer = 3;
+                        cube.transform.localScale = new Vector3(1f, 1f, 1f);
+                        cube.GetComponent<MeshRenderer>().sharedMaterial = mat;
+                        float hgt = 1.6f;
+                        var c1 = g1 + L * (hgt / Mathf.Max(0.2f, L.y));
+                        yield return StartCoroutine(SetGraphics("High", false, p0));
+                        var camPos = (g1 + g2) * 0.5f + new Vector3(-L.x, 0f, -L.z).normalized * 4f + Vector3.up * 3f;
+                        var look = (g1 + g2) * 0.5f;
+                        var rd = new double[4];
+                        for (int k = 0; k < 2; k++)
+                        {
+                            cube.transform.position = k == 0 ? c1 : c1 + side * 3f;
+                            yield return null; yield return null;
+                            readings = new List<(string, List<Vector3>)> { ("first spot", new List<Vector3> { g1 }), ("second spot", new List<Vector3> { g2 }) };
+                            yield return StartCoroutine(Picture(b, $"moving_shadow_{k + 1}", camPos, look, 60f));
+                            readings = null;
+                            lastReadings.TryGetValue("first spot", out rd[k * 2]); lastReadings.TryGetValue("second spot", out rd[k * 2 + 1]);
+                        }
+                        Check("a moving object's shadow moves with it", rd[0] > 0 && rd[1] > 0 && rd[2] > 0 && rd[3] > 0 && rd[0] < 0.8 * rd[1] && rd[3] < 0.8 * rd[2],
+                              $"cube 1.6 m up along the sun ray over {g1}, then moved 3 m to {g1 + side * 3f}: first picture first/second spot {rd[0]:F1}/{rd[1]:F1}, second picture {rd[2]:F1}/{rd[3]:F1} (pass: the spot under the cube's shadow under 0.8 x the other, in both)");
+                    }
+                    else Check("a moving object's shadow moves with it", false, mat == null ? "no level material for the test cube" : $"no pair of sunlit spots 3 m apart near the spawn ({openCands.Count} candidate(s) probed)");
+                }
+                else Log($"shadow pictures skipped: {(sun == null ? "no sun" : "night: H3VR's night has no sun shadows (Lighting.NightMoonShadows is off)")}");
+
+                // ---- ambient occlusion: a crevice (ground against a box) darkens, open flat ground does not
+                if (F45Shading.AoAvailable)
+                {
+                    var mat = b.OpaqueMaterial();
+                    // where to put the box: open ground whose box spot, readings, and camera spot have no canopy over them
+                    // (by day the probe shows it; round 3 put the box under a pine whose low boughs filled the view)
+                    var side2 = Vector3.Cross(Vector3.up, new Vector3(L.x, 0f, L.z).normalized).normalized;
+                    if (side2.sqrMagnitude < 0.5f) side2 = Vector3.right;
+                    Vector3 k1 = sp; bool aoSpot = false;
+                    var f2 = -side2; var lat = Vector3.Cross(Vector3.up, f2);
+                    if (mat != null && !(shadowsHere && F45Shading.ShadowsAvailable))
+                    {
+                        // night (no sun shadows to probe with): the first open-ground candidate, as before
+                        var nc = OpenGroundCandidates(b, sp, L, side2, 1);
+                        if (nc.Count > 0) { k1 = nc[0]; aoSpot = true; }
+                    }
+                    else if (mat != null)
+                    {
+                        // by day: the box spot, the crevice and open readings, and the camera's spot all under open sky, and
+                        // nothing standing where the box goes; each probe's area (3 m around its center) is searched
+                        var aoCands = ProbeCenters(b, sp, L, side2, knownSunlit);
+                        for (int ci = 0; ci < aoCands.Count && !aoSpot && ci < 8; ci++)
+                        {
+                            var center = aoCands[ci];
+                            yield return StartCoroutine(Probe(b, $"ao_probe{ci + 1}", center + f2 * 2f, p0, 13f));
+                            aoSpot = ProbeSearch(b, center, 3f, k =>
+                                         ProbeSunlit(k + f2 * 0.8f) && ProbeSunlit(k + f2 * 2.5f) && ProbeSunlit(k + f2 * 4.5f) &&
+                                         ProbeSunlit(k + f2 * 2.5f + lat) && ProbeSunlit(k + f2 * 2.5f - lat) && ProbeSunlit(k + f2 * 3.5f) &&
+                                         !Physics.CheckSphere(k + Vector3.up * 0.9f, 0.7f, ~0, QueryTriggerInteraction.Ignore),   // clear of the ground by 0.2 m
+                                     out k1);
+                            if (!aoSpot) Log($"AO probe {ci + 1} around {center}: no open spot for the box and its readings; next");
+                        }
+                    }
+                    if (mat != null && aoSpot)
+                    {
+                        if (cube == null)
+                        {
+                            cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                            cube.name = "F45 autotest AO cube";
+                            Destroy(cube.GetComponent<Collider>());
+                            cube.layer = 3;
+                            cube.GetComponent<MeshRenderer>().sharedMaterial = mat;
+                        }
+                        cube.transform.position = k1 + Vector3.up * 0.49f;
+                        cube.transform.rotation = Quaternion.LookRotation(side2, Vector3.up);
+                        var face = -side2;     // the cube's face toward the camera side
+                        var along = side2.sqrMagnitude > 0 ? Vector3.Cross(Vector3.up, face).normalized : Vector3.right;
+                        // five points along the base of that face, 5 cm out; six open points 2.5-3.5 m out, spread sideways
+                        var crevices = new List<Vector3>();
+                        foreach (float t in new[] { -0.3f, -0.15f, 0f, 0.15f, 0.3f }) crevices.Add(k1 + face * 0.55f + along * t + Vector3.up * 0.01f);
+                        var opens = new List<Vector3>();
+                        foreach (float t in new[] { -1f, 0f, 1f })
+                            foreach (float r in new[] { 2.5f, 3.5f })
+                            {
+                                var o = k1 + face * r + along * t;
+                                if (b.GroundBelow(o, out var oy)) o.y = oy + 0.01f;
+                                opens.Add(o);
+                            }
+                        var camPos = k1 + face * 4.5f + Vector3.up * 2.2f;
+                        var look = k1 + face * 1.5f;
+                        var vals = new Dictionary<bool, double[]>();
+                        foreach (var ao in new[] { false, true })
+                        {
+                            yield return StartCoroutine(SetGraphics("Low", ao, p0));
+                            readings = new List<(string, List<Vector3>)>();
+                            for (int i = 0; i < crevices.Count; i++) readings.Add(($"crevice {i + 1}", new List<Vector3> { crevices[i] }));
+                            for (int i = 0; i < opens.Count; i++) readings.Add(($"open {i + 1}", new List<Vector3> { opens[i] }));
+                            yield return StartCoroutine(Picture(b, $"ao_{(ao ? "on" : "off")}", camPos, look, 55f));
+                            readings = null;
+                            var v = new double[crevices.Count + opens.Count];
+                            for (int i = 0; i < crevices.Count; i++) lastReadings.TryGetValue($"crevice {i + 1}", out v[i]);
+                            for (int i = 0; i < opens.Count; i++) lastReadings.TryGetValue($"open {i + 1}", out v[crevices.Count + i]);
+                            vals[ao] = v;
+                        }
+                        double Median(IEnumerable<double> xs) { var l = xs.Where(x => x > 0).OrderBy(x => x).ToList(); return l.Count == 0 ? -1 : l[l.Count / 2]; }
+                        var ratios = Enumerable.Range(0, crevices.Count + opens.Count).Select(i => vals[false][i] > 0 && vals[true][i] > 0 ? vals[true][i] / vals[false][i] : -1).ToArray();
+                        // the crevice is judged by its three darkest points: plants (no colliders, so not avoidable) can stand
+                        // in front of the box's base, and a leaf in the reading window shows its own, unchanged color
+                        var crevOk = ratios.Take(crevices.Count).Where(x => x > 0).OrderBy(x => x).Take(3).ToList();
+                        double crev = crevOk.Count == 3 ? crevOk.Average() : -1, flat = Median(ratios.Skip(crevices.Count));
+                        Check("ambient occlusion darkens a crevice and not open ground", crev > 0 && crev < 0.93 && flat > 0.97 && flat < 1.03,
+                              $"box on the ground at {k1}: crevice (5 points 5 cm from its face) On/Off mean of the 3 darkest {crev:F3} (pass under 0.93), open ground (6 points 2.5-3.5 m away) median {flat:F3} (pass 0.97-1.03); " +
+                              $"ratios {string.Join(" ", ratios.Select(x => x.ToString("F3")))}");
+                    }
+                    else Check("ambient occlusion darkens a crevice and not open ground", false, mat == null ? "no level material for the test box" : "no open spot for the box and its readings in up to 8 probed areas (see the 'AO probe' lines)");
+                }
+
+                Check("shading drew without errors", F45Shading.LastError == null && (F45Shading.ResolveDraws > 0 || !(shadowsHere || F45Shading.AoAvailable)),
+                      $"shadow maps drawn {F45Shading.ShadowMapRenders}, resolves {F45Shading.ResolveDraws}, AO {F45Shading.AoDraws}, cameras skipped {F45Shading.CamerasSkipped}; last error {F45Shading.LastError ?? "none"}; {F45Shading.LastCameraInfo}; {F45Shading.StereoNote}");
+            }
+            finally
+            {
+                Application.logMessageReceived -= OnShadingLog;
+                if (cube != null) Destroy(cube);
+            }
+            // back to what the player had
+            yield return StartCoroutine(SetGraphics(s0, a0, p0));
+            Check("graphics settings put back after the shading checks", F45Graphics.CfgShadow.Value == s0 && F45Graphics.CfgAo.Value == a0 && F45Graphics.CfgPost.Value == p0, F45Graphics.LastApplied);
+            Check("no shader, RenderGraph, render-pass, or null-reference errors while drawing", shadingLog.Count == 0,
+                  shadingLog.Count == 0 ? "none logged during the stage" : string.Join(" | ", shadingLog.Take(10)));
+        }
+
+        // H3VR's tone curve (exact grading, ACES, +0.85 EV after H3VR's contrast; night 0.43 EV lower) as a function of
+        // H3VR2's (GT) for gray, at H3VR2 levels 0, 16, ..., 224, 255: computed offline (postsim.py), Hill's ACES fit
+        static readonly float[] ToneDay = { 0.0f, 21.5f, 40.4f, 59.0f, 76.8f, 93.9f, 110.6f, 127.3f, 144.5f, 160.3f, 174.0f, 185.5f, 195.2f, 204.1f, 213.5f, 253.6f };
+        static readonly float[] ToneNight = { 0.0f, 15.1f, 30.5f, 45.7f, 60.7f, 75.5f, 90.4f, 105.9f, 122.4f, 138.5f, 153.0f, 165.9f, 177.0f, 187.7f, 199.3f, 252.5f };
+
+        static double ToneMap(double level, bool night)
+        {
+            var t = night ? ToneNight : ToneDay;
+            level = Math.Max(0, Math.Min(255, level));
+            if (level >= 224) return t[14] + (t[15] - t[14]) * (level - 224) / 31.0;
+            int i = (int)(level / 16);
+            return t[i] + (t[i + 1] - t[i]) * (level - i * 16) / 16.0;
+        }
+
+        static bool TreeName(Collider c)
+        {
+            string n = c.name + " " + (c.transform.parent != null ? c.transform.parent.name : "");
+            return n.IndexOf("tree", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("pine", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("trunk", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        // ground points whose sun ray hits a level object within 12 m (frames: not a tree; trees: a tree), nearest to the
+        // spawn first and at least 3 m apart; geometric only (physics), so the shadow they must show is predicted
+        // independently of the rendering. The probe then confirms each and finds sunlit ground next to it.
+        List<(Vector3 g, string what)> ShadowCandidates(LevelBuilder b, Vector3 sp, Vector3 L, bool frames, int max)
+        {
+            var all = new List<(float d, Vector3 g, string what)>();
+            for (int iz = -10; iz <= 40; iz++)
+                for (int ix = -20; ix <= 20; ix++)
+                {
+                    var g = sp + new Vector3(ix, 0f, iz);
+                    if (!b.GroundBelow(g, out var gy)) continue;
+                    g.y = gy + 0.01f;
+                    if (!Physics.Raycast(g + L * 0.05f, L, out var hit, 12f, ~0, QueryTriggerInteraction.Ignore) || hit.distance < 0.3f || !b.IsLevelCollider(hit.collider)) continue;
+                    if (TreeName(hit.collider) == frames) continue;
+                    all.Add(((g - sp).sqrMagnitude, g, $"{hit.collider.name} ({hit.distance:F1} m toward the sun)"));
+                }
+            var picked = new List<(Vector3, string)>();
+            foreach (var c in all.OrderBy(x => x.d))
+            {
+                if (picked.Any(p => (p.Item1 - c.g).sqrMagnitude < 9f)) continue;
+                picked.Add((c.g, c.what));
+                if (picked.Count >= max) break;
+            }
+            return picked;
+        }
+
+        // the nearest ground 0.8-5 m from g that the probe shows sunlit (High/Off 0.95-1.05 there and 30 cm around it)
+        // and whose sun ray is clear of colliders
+        bool ProbeOpenNear(LevelBuilder b, Vector3 g, Vector3 L, out Vector3 best)
+        {
+            best = g;
+            float bd = float.MaxValue;
+            for (float dz = -5f; dz <= 5f; dz += 0.5f)
+                for (float dx = -5f; dx <= 5f; dx += 0.5f)
+                {
+                    float d2 = dx * dx + dz * dz;
+                    if (d2 < 0.64f || d2 > 25f || d2 >= bd) continue;
+                    var o = g + new Vector3(dx, 0f, dz);
+                    if (!b.GroundBelow(o, out var oy) || Mathf.Abs(oy + 0.01f - g.y) > 0.5f) continue;
+                    o.y = oy + 0.01f;
+                    if (!ProbeSunlit(o) || !ProbeSunlit(o + new Vector3(0.3f, 0f, 0f)) || !ProbeSunlit(o - new Vector3(0.3f, 0f, 0f)) ||
+                        !ProbeSunlit(o + new Vector3(0f, 0f, 0.3f)) || !ProbeSunlit(o - new Vector3(0f, 0f, 0.3f))) continue;
+                    if (Physics.Raycast(o + L * 0.05f, L, 300f, ~0, QueryTriggerInteraction.Ignore)) continue;
+                    bd = d2; best = o;
+                }
+            return bd < float.MaxValue;
+        }
+
+        // open, nearly flat ground near the spawn, here and 3 m to the side, clear of colliders toward the sun and above:
+        // candidates only, at least 4 m apart; the probe decides which are really sunlit (leaves have no colliders)
+        List<Vector3> OpenGroundCandidates(LevelBuilder b, Vector3 sp, Vector3 L, Vector3 side, int max)
+        {
+            var list = new List<Vector3>();
+            for (int r = 3; r <= 35 && list.Count < max; r++)
+                for (int k = 0; k < 12 && list.Count < max; k++)
+                {
+                    float ang = k * Mathf.PI / 6f;
+                    var c = sp + new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang)) * r;
+                    bool ok = true;
+                    foreach (var off in new[] { Vector3.zero, side * 3f, side * 1.5f, -side * 1.5f })
+                    {
+                        var t = c + off;
+                        if (!b.GroundBelow(t, out var ty) || Mathf.Abs(ty - sp.y) > 1.5f) { ok = false; break; }
+                        t.y = ty + 0.01f;
+                        if (Physics.Raycast(t + L * 0.05f, L, 300f, ~0, QueryTriggerInteraction.Ignore)) { ok = false; break; }
+                        if (Physics.CheckSphere(t + Vector3.up * 1.2f, 1.1f, ~0, QueryTriggerInteraction.Ignore)) { ok = false; break; }
+                    }
+                    if (!ok) continue;
+                    b.GroundBelow(c, out var cy);
+                    var g = new Vector3(c.x, cy + 0.01f, c.z);
+                    if (list.Any(x => (x - g).sqrMagnitude < 16f)) continue;
+                    list.Add(g);
+                }
+            return list;
+        }
+
+        // after the return to the Hub: nothing of the shading or post-processing is left
+        void ShadingGoneCheck()
+        {
+            var vols = UnityEngine.Object.FindObjectsByType<Volume>(FindObjectsInactive.Include, FindObjectsSortMode.None).Count(v => v != null && v.name.StartsWith("F45", StringComparison.Ordinal));
+            Check("Friendly 45 shadows, AO, and post-processing gone in the Hub",
+                  !F45Shading.Hooked && F45Shading.LiveTextures == 0 && F45Shading.LiveMaterials == 0 && F45PostFx.Active == null && F45PostFx.LiveProfiles == 0 && vols == 0 &&
+                  !F45PostFx.Hooked && F45PostFx.LiveMaterials == 0,
+                  $"camera hooks {(F45Shading.Hooked || F45PostFx.Hooked ? "still installed" : "removed")}, shadow maps {F45Shading.LiveTextures}, materials {F45Shading.LiveMaterials + F45PostFx.LiveMaterials}, F45 volumes {vols}, profiles {F45PostFx.LiveProfiles}; shading {F45Shading.Status}");
+        }
+    }
+}

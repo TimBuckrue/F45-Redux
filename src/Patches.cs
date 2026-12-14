@@ -1,0 +1,86 @@
+// The plugin's only two Harmony patches. Both do nothing unless the scene in question is one of this plugin's levels.
+using System;
+using System.Reflection;
+using Footlong;
+using Footlong.Content;
+using HarmonyLib;
+using TMPro;
+
+namespace Friendly45Range
+{
+    internal static class Patches
+    {
+        internal static int Applied;
+
+        internal static void Apply(Harmony h)
+        {
+            // 1. start reading the cache files from disk as soon as the player picks one of these levels (the scene
+            //    bundle loads meanwhile), so building the level waits on as little disk time as possible
+            var transition = AccessTools.Method(typeof(FLSceneManager), nameof(FLSceneManager.SceneTransitionAsync),
+                new[] { typeof(SceneDef), typeof(SceneTransitionPlayerState), typeof(bool) });
+            if (transition == null) throw new MissingMethodException("FLSceneManager.SceneTransitionAsync(SceneDef, SceneTransitionPlayerState, bool)");
+            h.Patch(transition, prefix: new HarmonyMethod(typeof(Patches), nameof(BeforeTransition)));
+            Applied++;
+            // 2. the sandbox grid shows "Sandbox Scene" under the other levels' names; H3VR's long description goes on
+            //    the level's own page (SandboxPanelSceneDefPage reads SceneDef.Description)
+            // explosions: their fragments reach H3VR's damage rules as explosive damage (see Bin.cs, Explosions)
+            var frag = AccessTools.Method(typeof(FragExplosion), nameof(FragExplosion.Explode));
+            if (frag != null) { h.Patch(frag, prefix: new HarmonyMethod(typeof(Patches), nameof(BeforeFrag))); Applied++; }
+            // distance grab: bring this level's props into the hand (see Grab.cs, DistanceGrabFix)
+            var dg = AccessTools.Method(typeof(InteractionHand), nameof(InteractionHand.DistanceGrab));
+            if (dg != null) { h.Patch(dg, postfix: new HarmonyMethod(typeof(Patches), nameof(AfterDistanceGrab))); Applied++; }
+            var setScene = AccessTools.Method(typeof(SandboxGridItem), nameof(SandboxGridItem.SetScene));
+            if (setScene != null)
+            {
+                h.Patch(setScene, postfix: new HarmonyMethod(typeof(Patches), nameof(AfterGridSetScene)));
+                Applied++;
+            }
+        }
+
+        static void AfterDistanceGrab(InteractionHand __instance)
+        {
+            if (LevelBuilder.Current != null) DistanceGrabFix.After(__instance);
+        }
+
+        static void BeforeFrag(FragExplosion __instance)
+        {
+            try { if (LevelBuilder.Current != null && __instance != null) Explosions.Note(__instance.transform.position); } catch (Exception) { }
+        }
+
+        static void BeforeTransition(SceneDef sceneDef)
+        {
+            try
+            {
+                string v = Registration.VariantOf(sceneDef);
+                if (v != null)
+                {
+                    Plugin.Log.LogInfo($"[Friendly45] {v}: scene transition requested; reading the cache");
+                    CacheFiles.BeginPreload(v);
+                }
+            }
+            catch (Exception e)
+            {
+                Plugin.Log.LogError("[Friendly45] " + e);
+            }
+        }
+
+        static readonly FieldInfo DescField = AccessTools.Field(typeof(SandboxGridItem), "_descriptionText");
+
+        static void AfterGridSetScene(SandboxGridItem __instance, SceneDef sceneDef)
+        {
+            try
+            {
+                if (Plugin.CfgShortGridText.Value && Registration.VariantOf(sceneDef) != null && DescField != null)
+                {
+                    var t = DescField.GetValue(__instance) as TMP_Text;
+                    if (t != null) t.text = "Sandbox Scene";
+                }
+                Autotest.NoteGridItem(sceneDef);
+            }
+            catch (Exception e)
+            {
+                Plugin.Log.LogError("[Friendly45] " + e);
+            }
+        }
+    }
+}

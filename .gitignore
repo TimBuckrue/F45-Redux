@@ -1,0 +1,20 @@
+# Content extracted from the player's own H3VR install: never in the repository
+cache/
+
+# Research dumps and decompiled reference material: local only
+notes/analysis/
+
+# Build outputs
+build/
+test/bin/
+__pycache__/
+*.pyc
+*.log
+
+# Unity project for the shader bundle: generated folders
+shaders_project/Library/
+shaders_project/Logs/
+shaders_project/Temp/
+shaders_project/obj/
+shaders_project/UserSettings/
+shaders_project/BundleBuild/

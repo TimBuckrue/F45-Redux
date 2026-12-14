@@ -1,0 +1,1730 @@
+# Friendly 45 Range for RETUBED: design notes
+
+Status: extractor, cache, plugin, offline tests done; **never run in the game** (by rule). Read "What to look at first"
+before the first real run.
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `src\*.cs` | the BepInEx 5 plugin (28 files; 3.1 added `Shading.cs`, `PostFx.cs`, `AutotestShading.cs`) |
+| `shaders_project\` | 3.1: a minimal Unity 6000.3.3f1 project (plain files) that builds the mod's own shader bundle in batch mode; see Revision 3.1 |
+| `tools\extract_friendly45.py` | the extractor (CLI); library in `tools\f45x\` |
+| `tools\build.py` | compiles the plugin with RETUBED's bundled Roslyn against a game's Managed folder and BepInEx |
+| `tools\install.py` | copies plugin, shader bundle (when built), and tools into `<RETUBED>\recompdata\mods\BepInEx\plugins\Friendly45Range` and runs the extractor |
+| `build\Friendly45Range.dll` | the compiled plugin; `build\friendly45_shaders.bundle` and its report once the lead has built it |
+| `test\CacheTest.cs`, `test\run_cache_test.py` | the plugin's cache-reading code run over a real cache on .NET, outside Unity |
+| `cache\` | extracted H3VR content (this PC only; never distribute); `cache\previews\` offline images |
+| `notes\analysis\` | the scripts and dumps used to establish the facts below (dev only; contain H3VR/H3VR2 object names) |
+
+Distributable: `Friendly45Range.dll`, `friendly45_shaders.bundle` (3.1: the mod's own compiled shaders, no H3VR or
+Unity shader source), `tools\` (minus nothing; it holds no content), `README.md`. The only authored
+"recipe" data shipped is in code: the PMat -> SurfaceMaterialDef table and name-based surface guesses
+(`tools\f45x\extract.py`), the Footlong Standard keyword sets and render-state floats (`src\Materials.cs`), the list of
+Indoor Range objects to switch off (`src\LevelBuilder.cs`), and the build hashes (`tools\f45x\source.py`). Every
+coordinate, texture, mesh, color, and text is computed from the player's install at extraction time.
+
+## How it works
+
+### Registration (src/Registration.cs)
+- The sandbox panel lists `ContentLoadManager.GetAssetsOfType<SceneDef>()` where `GameMode == Sandbox && ShowInMainMenu`
+  (SandboxPanel.Awake, verified in `port\src`). On `ContentLoadManager.InitializationComplete` (fires at once if already
+  up, and after any re-init) the plugin creates two `SceneDef`s and adds them by reflection to the private
+  `ReferencableAssetsByType` (listing) and `ReferencableAssetsByExtRef` (so `ExternalReference<SceneDef>`s resolve: the
+  grinder passes one). RefIds `extref://friendly45.retubed/Scene/Friendly45_Day|Night` (module names need a dot).
+- Each def has its **own** scene guid (MD5 of the plugin id + variant) mapped in the private `AssetsByGuid` to the
+  **same** `AssetLoadData` as the Indoor Range (`9970b863...`). `LoadSceneBundleAsync`/`ReleaseSceneBundle` therefore
+  load and ref-count the Indoor Range bundle exactly as for the game's own level, while the vault's scene panel, which
+  compares guids (VaultSceneLoadPanel), keeps scene saves of these levels apart from the Indoor Range's.
+- Names, descriptions, and thumbnails are H3VR's own main-menu definitions (`ScenesDef_Friendly46`,
+  `ScenesDef_Spooky45` in sharedassets0, read from raw bytes: H3VR files have no script type trees), extracted.
+  H3VR calls the night level "Spooky 45 Range"; that name is kept (the owner's "Friendly 45 nighttime").
+- A Harmony postfix on `SandboxGridItem.SetScene` shows "Sandbox Scene" in the grid like the other levels (the long
+  H3VR text stays on the level page). Config: Display.ShortGridDescription.
+
+### Loading and building (src/LevelBuilder.cs)
+- Harmony prefix on `FLSceneManager.SceneTransitionAsync(SceneDef, ...)`: if the def is ours, the cache files start
+  loading on a background thread while the game loads the scene bundle.
+- `SceneManager.sceneLoaded` (Single): `FLSceneManager._currentScene`/`_loadingScene` (reflection) tells which def was
+  loaded. A `LevelBuilder` object is created in the scene and runs a time-sliced coroutine (30 ms slices) while the view
+  is held black (`ViewFade.FadeToColor`) and the player frozen (`DisableAllPhysics`, `disableAllMovement`):
+  1. switch off the Indoor Range's own content before its objects' `Start`: roots `Lighting` (incl. 5 reflection probes,
+     3 probe groups), `Architecture`, `Decoration`, `PaperTargetGroup`, `NavMesh`, `_NavMesh`, `Ground`,
+     `perf test sphere`, and `Functional Items/GrinderTerminal Return to hub`. Kept: `CoreSystems` (player, managers),
+     `_SceneSettings`, `[AreaController]`, `_SoundZones`, `Functional Items/VendoMK1`. Unknown roots with renderers or
+     colliders are reported (selftest check "Indoor Range stripped").
+  2. `SceneSettings.SceneDef` = our def (game mode stays Sandbox); SoundZoneController default tail
+     `OutsideForest`, reverb `Forest`, ambiance `None` (H3VR loop) or `Forest1`; a `PauseMenuSceneOptions` with
+     "Return To Hub" (the Indoor Range has none; the game's Sniper Range, Duney, and Proving Grounds use exactly this);
+     head camera far clip 3000 m.
+  3. colliders (layer 3 "Environment", as the Indoor Range's walls) with H3VR2 `SurfaceMaterial` (`Def` setter links
+     the colliders for ballistics), then the player is teleported to H3VR's `[ResetPoint]` (raycast to the ground) and
+     `SetResetPoint` is set.
+  4. textures (`LoadRawTextureData`, mips kept), Footlong Standard materials, meshes (one per H3VR renderer, world
+     space), renderers (layer 3, no shadows, blend probes), LOD groups rebuilt with H3VR's thresholds.
+  5. environment, steel targets, Vendo, ambience, nav mesh; fade in.
+- On failure the player is sent back to the Hub (never left in a black void).
+
+### Lighting and environment (src/Environment.cs)
+H3VR2 facts: URP Forward+, main light per pixel, **no main-light shadows**, additional lights per pixel, HDR, MSAA
+(captured `port\unity_test_kit\Assets\PortTest\Editor\render_settings.json`); `FogManager` rewrites RenderSettings fog
+every camera from registered `FogVolume`s (none = no fog), so fog is a `Footlong.Volume` box + `FogVolume`
+(as the Sniper Range does). Day: H3VR's directional light (HDR color 1.8/1.77/1.68, linear intensity, as in H3VR),
+trilight ambient projected to spherical harmonics, exp2 fog 0.0003, sky converted from H3VR's 6-sided skybox to a
+cubemap (H3VR2 has Skybox/Cubemap only) with H3VR's rotation 243.9 degrees, H3VR's baked reflection cubemap
+(EnvCapture1, BC6H) as the default reflection. Night: H3VR's star cubemap (BC6H 4096, exposure 0.6), its skybox-ambient
+SH (tiny: ~0.004, "darkest night"), no fog, H3VR's one spot light (range 5.5 m, 95 degrees) by the bench, H3VR's
+generated sky reflection. The borrowed scene's light probes (Indoor Range lighting) are overwritten with the level's SH
+so guns, hands, Sosigs, and the Vendo match; RenderSettings and the probe data are snapshotted and restored on
+`FLSceneManager.BeforeSceneExit` and on the builder's destruction.
+Sky shader: Skybox/Cubemap is not loaded while the Indoor Range is up; it is loaded from the 20 KB content bundle
+`footlong.base_dedup_5ff319d1` (the game's BlackSky material + the shader) through the content system's own
+`LoadBundle` + reference count, released on exit (src/GameShaders.cs).
+
+### Materials (tools/f45x/materials.py, src/Materials.cs)
+All 59 H3VR materials map onto "Shader Graphs/Footlong Standard" with keyword sets that **exist in H3VR2's content**
+(scan of all 1,056 Footlong Standard materials, `notes\analysis\h2_fs_keywords.py`), so no missing variants:
+`PBR`/`PBR_N` (`_BASEALPHAMODE_PBRMAP` [+`_NORMALMAP`]) for opaque, `CUT_PBR_N` (`_ALPHATEST_ON _BASEALPHAMODE_PBRMAP
+_NORMALMAP`, as the game's SosigGibs billboard) for leaves and grass (two-sided via `_Cull` 0), `CUT_ROUGH`
+otherwise. Render-state floats copied from H3VR2 materials (Modern1911, SosigGibs_Infected Billboard). `_PbrMap` is
+O/R/M (H3VR2 names them `*_ORM`); H3VR's packed maps are re-packed at extraction: Alloy `_SpecTex` (R metal, G AO,
+A roughness) and NatureManufacture (R metal, G AO, A smoothness -> 1 - A). H3VR's DXT5 normal maps (y in RGB, x in A)
+have the same layout as H3VR2's own (checked on Modern1911_N), so they are used unchanged. Result: 25 CUT_PBR_N,
+19 PBR_N, 15 PBR, 0 fallbacks.
+Ground: Alloy Vertex Blend (4 splats mixed by vertex color) has no H3VR2 counterpart: the extractor bakes the blend per
+ground piece in world X/Z (4096 for the 47 x 53 m range ground, 2048 for the six 110 m inner-ring pieces), weights
+rasterized from the vertex colors, splats sampled through an affine fit of each piece's UVs (residual under 0.11 tile),
+and gives the mesh planar UVs. Weighted Blend (distant ring) uses its decal texture tinted to the blend's mean color.
+
+### Geometry decisions
+- Meshes are extracted **per renderer**, cut from H3VR's static batches (already world space) by their submesh vertex
+  ranges, so every renderer keeps its own bounds for culling and can sit in its LOD group. Day and night share every
+  renderer and mesh (deduplicated by content hash; night's own static batches produce identical bytes).
+- LOD: all levels are stored (1.49 M triangles at LOD0, 2.49 M in all LODs, 151 groups) and the LOD groups are rebuilt
+  with H3VR's thresholds (config: `Lod0` for always-detailed, `LodDistanceScale`). LOD0 alone is fine for a PC; keeping
+  H3VR's groups saves ~40 % of the distant tree triangles at the cost of 1 M stored triangles.
+- Mesh blob: positions float32, normals/tangents snorm8, uv0 float32, 16/32-bit indices; 118 MB for 3.7 M vertices.
+- Textures: DXT1/DXT5/BC7 kept bit-exact with their mips; 26 crunched textures unpacked (original crunch:
+  `texture2ddecoder.unpack_crunch`; the Unity-2017.3+ variant corrupted memory on these and crashed the extractor) and
+  given box-filtered mips (etcpak). Skies and reflections are cubemaps (`.f45c`, face-major, Unity's face order).
+- Kiosk: H3VR's `ItemSpawnerPanelV2` at (-1.39, 0.83, -1.10) faces +X toward the bench. The Indoor Range's own
+  `VendoMK1` (a scene instance, its fields only cache local positions) is moved there, facing +X (its screen and tray
+  are its local +Z), on the ground (raycast).
+- Targets: in H3VR's scene the `SteelTargets` stands and the clay thrower are **switched off**; the active targets are
+  the hanging plates on `WoodTargetSupportAssemblage1`. These are rebuilt with their Rigidbodies (30 bodies: plates and
+  chain links) and 40 CharacterJoints from H3VR's data; joints to H3VR's kinematic frame slats become world anchors.
+  H3VR2's ballistics push non-kinematic rigidbodies (`ProjectileCbImpact.ApplyHitForce`), and the plates' surface is
+  `ArmorSteel500_9_5mm` (H3VR: PMat_Steel/Armor_Thin), so they ring and swing.
+- Surfaces: H3VR PMat (Def/MatDef read from raw bytes) -> SurfaceMaterialDef: Steel/Armor_Thin -> ArmorSteel500_9_5mm,
+  Granite/Solid_Concrete -> Concrete_Solid, Wood thin/melee -> WoodSpruce_48mm, thick -> WoodSpruce_96mm,
+  Dirt/Ground_* -> Sand_Solid (H3VR2 has no dirt or grass), Air -> Air. 54 (day) colliders have no PMat; their surface
+  is guessed from the object name (trees -> WoodSpruce_Solid, ground -> Sand_Solid, chains -> MildSteel_10mm).
+- Nav mesh: `NavMeshSurface` (agent type copied from the Indoor Range's) over 260 x 80 x 300 m around the range from
+  layer-3 physics colliders, built synchronously behind the black screen.
+- Ambience: H3VR's `Level_45Range_Day` loop (FSB5/Vorbis) decoded with the FMOD DLL in RETUBED's Python via ctypes
+  (fmod_toolkit's own wrapper needs pyfmodex, not shipped); played by a 2D Unity AudioSource (an AudioListener is added
+  to the head camera: the game itself uses FMOD's listener). H3VR's night scene uses the same day loop.
+
+## Verified offline (how)
+- Facts above about the game: read in `port\src` and in the converted content with UnityPy (`notes\analysis\h2_*.py`).
+- H3VR build recognition: sizes + SHA-1 of the two levels, their shared assets, sharedassets0/9, globalgamemanagers,
+  and the Steam build id (25002541); scenes found by path in BuildSettings, not by level number.
+- Sky conversion: top/bottom faces oriented by edge continuity (errors 2.3 and 3.2 of 255; side seams 1.5); a brute-force
+  search of the sky rotation that best matches H3VR's own reflection capture lands on 243 degrees (H3VR: 243.9),
+  confirming the face layout, Unity's cubemap row order, and the rotation sign (`notes\analysis\sky_check.py`).
+- Extractor: 63 s on the bundled Python; two runs produce byte-identical caches (all 114 files' SHA-256); built-in
+  `--verify-only` re-reads every file (headers, chain sizes, hashes, index ranges, bounds, references): 0 problems.
+- `test\run_cache_test.py`: the plugin's own `CacheModel.cs`/`CacheFormat.cs` over the cache on .NET: 18 checks pass
+  (JSON model, 105 textures, 4 cubemaps, 1,010 meshes decode with indices in range and unit normals, per-variant
+  triangle counts equal the extractor's, references, 40 joints, LOD groups).
+- Plugin: compiles with 0 errors and 0 warnings against dev029's Managed + BepInEx 5.4.23.6 (`tools\build.py`).
+- Previews in `cache\previews`: `top_range_day.png` (software top-down render, 120 m), `top_wide_day.png` (2.6 km),
+  `colliders_range_day.png` / `_night.png` (collider layout, spawn, kiosk, plates, night light), `textures.jpg`,
+  `sky_day_faces.jpg`, `sky_night_faces.jpg`, `bake_*.jpg` (baked ground).
+
+## Unverified (guesses to check first)
+1. Footlong Standard appearance with these values (ORM conversion, roughness defaults, `_OccRoughMetal` as a
+   multiplier, two-sided leaves via `_Cull`). Brightness overall (H3VR's sun 1.8 HDR + trilight SH vs H3VR2's tonemapping).
+2. `Shader.Find`/loaded-object lookup for Footlong Standard (should be loaded by the Indoor Range's own materials) and
+   the Skybox/Cubemap bundle path.
+3. `Texture2D(w, h, TextureFormat, mips, linear)` + `LoadRawTextureData` for DXT/BC on RETUBED's Vulkan player;
+   `Cubemap(size, GraphicsFormat, MipChain, mips)` + `SetPixelData` for BC6H and DXT1-sRGB faces.
+4. The SH scale of `SphericalHarmonicsL2.AddDirectionalLight` (4/N per sample assumes Unity's SH holds irradiance/pi);
+   the autotest logs the ambient up/down values.
+5. Overwriting `LightmapSettings.lightProbes.bakedProbes` on the Indoor Range's probes at runtime.
+6. Pause-menu button 0 via an added `PauseMenuSceneOptions` (its Start sets the button; the autotest presses it).
+7. Steel plates: joint stability with H3VR's limits under H3VR2's physics settings.
+8. Nav mesh build time over 260 x 300 m (logged).
+9. Unity audio output (AudioListener added) alongside FMOD.
+
+## Revision 1.1 (after the first real runs: 35 of 36 checks, both variants)
+
+| Report | Cause found | Change |
+| --- | --- | --- |
+| Steel plates black | Metal (Alloy packed map: metal 1, roughness 0.47) shows only reflections, and the default reflection set at runtime (`RenderSettings.customReflectionTexture`) was not used by URP | A `ReflectionProbe` (Custom, H3VR's capture, 20 km box) over the level; `ReflectionProbeLookup.UpdateProbes()` |
+| Night all black | H3VR's light hung over its kiosk at (-2.19, 2.16, -1.11), aimed +X and down: inside/behind the deeper Vendo, so nothing in front was lit. H3VR's stored night ambient (SH about 0.004) is black without H3VR's color grading | Spot/point lights within the Vendo's footprint move to 0.25 m in front of its face (height, aim, range kept); NightAmbientIntensity default 3 |
+| Slab at x +4..+8, z +2..+7 | H3VR's `ThingLauncher` concrete pad (the clay-thrower station; its thrower and panel are off in H3VR's scene). Its Alloy material darkens it with a UV1 occlusion map Footlong Standard cannot sample | The occlusion map's mean (0.40, strength from `_Ao2Occlusion`) folds into the base color |
+| Far ground dark | Only H3VR's outer ring (Alloy/Core, DXT5 grass whose alpha holds roughness) differed from the baked inner rings in material path; normals and albedo checked equal | The outer ring is baked like the inner rings (one layer, 2048, planar UVs); opaque materials with DXT5 bases get a copy with alpha forced to 1 (the cause is a strong suspicion, not proven) |
+| Shadows | Footlong Standard and URP/Lit in H3VR2's content have only Forward + DepthOnly passes (no ShadowCaster), and the URP asset has main-light shadows off (stripped receivers) | Not possible; documented |
+| Test 18 / 23 / memory | Ray hit the player's capsule; `Player` is moved to the top level at runtime; profiler GPU figures read 0 in this player | Ray masked to layer 3; `Player` allowed; GPU figure is the uploaded texture and cubemap size; new checks: reflection probe, night light |
+
+H3VR props: `FVRSceneSettings` in both scenes references a `VaultFileWrapper` (`Friendly45Default` in sharedassets11,
+`Friendly45DarkDefault` in sharedassets39) that H3VR spawns at load: ClayPotLarge x9, WoodStandeeSoldierRight x9,
+ClayPotSmall x7, SteelRodWithPlinth x7, SodaCanSarge x6, _FoldingTable x2, LockablePlatform, ClayPigeonSmall/Large,
+SteelPlateGong, SteelPlate10InchRound, ThingFlinger (clay thrower), Destructobin (trash bin), and guns (M1911Classic,
+MosinM38, Sako85, DT11, MTs255Shorty, BreakActionShorty, CyberHandgun, PinnedGrenadeM219, scope, magazines). The steel
+stands under `SteelTargets` are inactive. Possible H3VR2 stand-ins (content bundles, not built): Target_PopSteel*,
+Target_StandingBullseye_*, Target_SpinnerPolishPlateRack*Sandbox, MetalBarrel/PlasticBarrel, PCG_Dstr_JerryCan,
+LootItem_OfficeWasteBin; positions would come from the vault file's transforms at extraction.
+
+## Revision 1.2 (after the second runs: all checks pass; plates and night still dark; one exception at quit)
+
+**Plates.** H3VR2 has no reflection path of its own for these shaders: `ReflectionProbeLookup` only serves
+`FrostedGlassRenderer`; the game sets no global reflection properties (no `Shader.SetGlobal*` for cubemaps anywhere in
+`port\src`); its procedural levels use plain `ReflectionProbe`s (`HallChunk`: Custom mode, `customBakedTexture`) and
+`RenderSettings.customReflectionTexture` (`GridLevelGenerator`), which is exactly what revision 1.1 did. H3VR2's own
+target steel (`Metal_TrimsheetMaster_Bare_01a_Dynamic`, keywords `_BASEALPHAMODE_PBRMAP _NORMALMAP`,
+`_EnvironmentReflections` 1) is base 0.47 with metal 0.69 (ORMT means 246/128/176), a lighter, less metallic steel
+than H3VR's Alloy iron (base 0.26 x color 0.54, metal 1.0). With 1.1's probe in place the plates were unchanged, so
+the stock path does not deliver reflections here and the cause could not be isolated without a run. Fallback, as
+agreed: every Alloy material whose packed map is mostly metal (mean above 0.5), and any float metal above 0.5, gets
+metal 0; H3VR's albedo and roughness are kept. Affected: `mtl_TargetMetal`, `mtl_TargetMetalOrange`,
+`mtl_TargetMetalRed` (nothing else in the level is metal). For reference, H3VR's thumbnail shows the gray plates at
+about 55-68/255; with metal off the expected value under the sun is about 45-60/255. Extractor 1.2.0 (cache format
+unchanged, 1); the plugin requires a 1.2.0 cache.
+
+**Night.** Measured, not eyeballed: H3VR's own night thumbnail (`thumb_night.png`) has mean 5.7/255 and 74% of its
+pixels at 2/255 or below; its "readable" parts are the light's pool on a folding table, the trash bin, and guns, all
+vault props absent here. Our night pictures read means 0.9-5.2/255 with the ground and trees at the same 1-2/255 as
+the thumbnail's, so the ambient matches H3VR. The spot is the same kind of light H3VR2 itself uses (its only realtime
+non-directional light is `MuzzleFlashManager`'s URP point light, Realtime, per pixel), and Footlong Standard's Vulkan
+code contains the Forward+ cluster loop (`_FPParams0`, `urp_ZBinBuffer` in the compiled program data). No picture so
+far looked at the pool: it lies 0-2.5 m in front of the Vendo on the +X side, at the edge of or outside every view.
+New: a `light_pool` picture with the light on and off, and the check "night light reaches the ground" (mean with the
+light must exceed 1.5x the mean without, plus 0.002). If it fails, the additional-light path is missing and the
+fallback is a dim directional moon (not built). H3VR's light also had a cookie, which URP's asset here does not
+support (light cookies off); the spot is otherwise H3VR's (intensity 1, range 5.53, angle 95).
+
+**VirtualJoint exception.** Night log, after the autotest finished and `[Save] Saving everything.` at application quit,
+while bundles unload: `VirtualRigidbody.OnDestroy -> Unaffix -> RemoveFromCompoundRigidbody -> SetParent ->
+VirtualJoint.OnEnable -> ResetToLockedPose` reads the transform of a connected body already destroyed. The level was
+unloaded about 6 s earlier (check: 0 of its objects alive), the mod creates no `VirtualRigidbody` or `VirtualJoint`
+(its targets use `Rigidbody` and `CharacterJoint`), and the day run's identical quit did not log it: the order in
+which Unity destroys objects at quit. To compare: `-f45-autotest indoor -f45-autotest-out <folder>` loads the stock
+Indoor Range, returns to the Hub, and quits the same way; run it and `night` a few times each and grep for
+`VirtualJoint`.
+
+New autotest checks: "night light reaches the ground" (night) and "steel plates not metallic" (both).
+
+## Revision 1.3 (third runs: day 38 of 38; night: the spot measured 0.0057 lit, 0.0054 unlit)
+
+**Why the spot is dead, from files.** The URP asset (decoded from the game's data into
+`port\unity_test_kit\Assets\PortTest\Editor\render_settings.json`) allows it: additional lights per pixel (mode 1),
+4 per object, light layers off (`m_SupportsLightLayers` false, so rendering-layer masks are ignored), renderer layer
+masks all -1, renderer Forward+ (mode 2), light cookies off. The light is Realtime with culling mask everything. No
+setting excludes it, so there is nothing to flip at runtime. What remains is the shader: Footlong Standard's player
+programs are in its compressed blob, and the variant list (which keyword sets, including `_CLUSTER_LIGHT_LOOP`, were
+kept for which material keywords) could not be read without parsing that blob. The spot object stays, harmless.
+
+**Moon.** `NightMoonIntensity` (default 0.6, 0 disables): a directional main light, color (0.55, 0.65, 0.9), 35 degrees
+up from behind the firing line (which faces +Z), 15 degrees to the side; `RenderSettings.sun` is saved and restored
+with the rest. Tuning from run 3's day pictures, with the GT tonemapper's toe (linear start 0.22, black tightness
+1.33) inverted:
+- day ground near the firing point: display 0.1375 linear (105/255), scene about 0.154; sun term
+  3.55 x 0.75 plus ambient 0.77, so the ground albedo is about 0.045. The day gray plate (0.0215 display, vertical,
+  sun N.L 0.39) gives albedo about 0.019, matching the texture x color estimate (0.014), which supports the model.
+- target ground 8/255 needs about 0.0073 in the scene; the night ambient gives 0.0015; the moon must add about 0.0058,
+  which is 0.6 x 0.386 (moon color luminance) x sin 35 x 0.045.
+- expected: ground near the firing point about 8/255, wooden frames about 8-10/255 (they face the moon), red and
+  orange plates about 25-35/255 in their own color, gray plates about 3-4/255. The gray plates cannot reach 10-15/255
+  while the ground stays at 6-10: their albedo is 0.4 times the ground's. They read as dark shapes on the frames.
+- the night ambient keeps H3VR's value at NightAmbientIntensity 3, as in 1.1.
+
+The autotest's "night light" and "night light reaches the ground" checks report "approximated" when the moon is on,
+and the lit and unlit pool readings stay in the log. New picture `firing_line` (firing point toward the targets, 60
+degrees) logs its mean and the sRGB level of the ground 3 m ahead and of the plates.
+
+## Revision 2.0 (cache format 2, extractor 2.0.0, plugin 2.0.0)
+
+**Ground resolution.** The bake stays for the low-frequency blend; each ground piece is split by dominant H3VR layer
+per triangle (vertex-color weights) and each part gets Footlong Standard's `_DetailMap` (`_USEDETAILMAP`, on UV1, `_DetailScale` 2,
+as H3VR2's own HallOffice_Wallpaper uses it: a gray map tiled by its own ST). The detail map is the layer's luminance
+divided by its blur at the bake's texel size, stored around 0.5 linear (sRGB texture), so the bake's own content is
+not doubled. UV1 holds the layer's own uv x tiling (mesh flag 8, a new section after UV0). Texels per meter near the
+firing point (Ground_Center, 47 x 53 m): before 82 (bake 4096); after 82 for color plus H3VR's layers at 911
+(MountainTerrain), 994 (SoilAndGravel), 1243 (LargeScaleGrass), and 1367 (WoodChipGroundCover). Inner rings 17 ->
+186-455; outer rings 11-15 -> 82 (H3VR's own outer-ring density). Not possible: ground normal maps (Footlong Standard's
+normal map follows the base UV; the detail slot has no normal). Other surfaces: every texture is at H3VR's full size
+(crunch unpacked at full resolution, mips rebuilt), RETUBED's quality has mip limit 0; anisotropic filtering raised
+from 4 to 8. Unverified: the detail map's exact blend in the shader (multiply by map x scale is inferred from H3VR2's
+wallpaper: map 196/255 sRGB x 1.8 = about 1).
+
+**Steel stands.** `SteelTargets` (H3VR ships its eleven stand roots switched off) is walked as if on: two large
+diamonds, two small diamonds plus three more, two tombstones A, two tombstones B, on kinematic hangers with H3VR's
+character joints. None overlap other objects; the two small diamonds at (-3.9, 5.1) and (-4.4, 5.0) stand 0.44 m apart,
+as in H3VR.
+
+**Vault props** (`tools\f45x\props.py`, `vault.py`). The VaultFileWrapper bytes (sharedassets11:332 day,
+sharedassets39:5 night) give each element's ObjectID, type, position, forward, and up. Props come from the player's
+`StreamingAssets\assets_resources_objectids_toytargetstools` bundle; a body per prop, renderers and colliders in its
+space; first-level shards of H3VR's UberShatterable as inactive bodies. Behavior: clay pots and pigeons shatter (the
+plugin's `F45HitRelay` implements the game's `IGetHit` on each collider; `ProjectileCbHitSend` calls it); cans, gong,
+and 10-inch plate are dynamic; standees are kinematic and fall when hit; rods, tables, bin, and clay thrower are
+static. Day and night: 46 props each (9 large pots, 7 small pots, 9 standees, 7 rods, 6 cans, 2 tables, bin, thrower,
+gong, 10-inch plate, 2 clay pigeons), 112 shard bodies in all. Not rebuilt: LockablePlatform (not in that bundle),
+the soda cans' crumple and burst states, the bin's and thrower's functions.
+
+**Vault items** (H3VR2 stand-ins, spawned by `Items.SpawnItemAsync` as the Vendo's Spawnr does, 3 cm above the
+vault position; names are tried in order against ItemDef names and reference tails):
+
+| H3VR item (count, where) | H3VR2 item | Match | Why |
+| --- | --- | --- | --- |
+| M1911Classic (table behind the spawn) | M1911A1 | exact | same pistol, .45 ACP |
+| MagazineM1911 | M1911A1_7rd_Magazine | exact | its 7-round magazine |
+| MosinM38 (platform at 2.2, -0.8) | Mosin9130 | closest | same 7.62x54mmR family; no M38 carbine |
+| 762x54mmRStripperClip x2 | StripperClip_Mosin | exact | Mosin stripper clip |
+| Sako85 | M24A2 (then M24A1) | closest | bolt action with a box magazine |
+| MagazineSako85 | Magazine_M24A2 | closest | the M24A2's magazine |
+| Scope3-12x | Scope_VRZ_6_36x56mm | closest | variable scope covering 6-12x |
+| DT11 (far table at 8.1, 3.5) | CoachGun12g | closest | two-barrel 12-gauge break action |
+| BreakActionShorty | ThrowbackSingleShotgun_12Gauge | closest | short 12-gauge break action |
+| MTs255Shorty | Model37_Stakeout | closest | short 12-gauge; no revolver shotgun |
+| CyberHandgun (downrange, 8.6, 33.8) | Modern1911 | closest | fictional handgun -> modern pistol |
+| MagazineCyberHandgun | M1911_8rd_Magazine | closest | the Modern 1911's magazine |
+| PinnedGrenadeM219 | Grenade_M67 | closest | pin-pulled frag grenade |
+| 12GaugeShell00Buckshot | Round_12GA_2_75_00Buck | exact | |
+| 12GaugeShellNo4Buckshot x2 | Round_12GA_1_75_No4Buck | exact | |
+| 12GaugeShellSlug | Round_12GA_2_75_LeadRoundSlug | exact | |
+| 12GaugeShellTripleHit | Round_12GA_2_75_00BuckMagnum | closest | novelty multi-projectile |
+| 12GaugeShellDragonsBreath | Round_12GA_3_5_00BuckMagnum | closest | incendiary novelty, no counterpart |
+| 12GaugeShellFreedomfetti | Round_12GA_2_75_00BuckFrangible | closest | confetti novelty |
+| 12GaugeShellSWAG12FA | Round_12GA_1_75_LeadRoundSlug | closest | solid-projectile novelty |
+| M3Carbine (night) | M4A1 | closest | no M1/M2/M3 carbine |
+| MagazineM2Carbine (night) | Magazine_USGI_30rd | closest | the M4A1's magazine |
+| Mk12Mod1 (night) | M4A1 | closest | same AR-15 platform, 5.56 |
+| MagazineStanagUSGI30rnd (night) | Magazine_USGI_30rd | exact | |
+| T12Scope (night) | Scope_VRZ_1_6x24mm | closest | thermal scope -> low-power variable |
+| LockablePlatform | none | | tool with no counterpart |
+| PVS31 (night) | none | | night vision, no counterpart |
+
+The names are H3VR2 content asset names (bundles `footlong.base_<name>` exist for each); that they are the ItemDef
+names is unverified until a run (the log lists similar ItemDef names for any miss).
+
+## Revision 2.1 (cache format 3, extractor 2.1.0, plugin 2.1.0)
+
+- **Ground.** Run 2.0's `ground_close` picture shows 1-2 cm blobs at 2 m (about 2.3 mm per pixel there): the bake's
+  1.2 cm texels, bilinear, with no finer detail, so the detail map never reached the screen. Cause: in H3VR2's content
+  `_USEDETAILMAP` appears only together with `_USECUSTOMLIGHTMAP _ENVIRONMENTREFLECTIONS_OFF _SPECULARHIGHLIGHTS_OFF
+  _BASEALPHAMODE_ALPHAROUGH` (HallOffice/HallService materials); shipped variants are only those combinations, so our
+  `_BASEALPHAMODE_PBRMAP _USEDETAILMAP` material fell back to a variant without detail. Now (default) each dominant-layer
+  part uses H3VR's layer texture itself as the base map (full 2048 DXT5, alpha forced opaque) on the layer's tiled uv,
+  with H3VR's layer normal map (Ground_Center's four `_Normal0-3`; tangents computed by Unity), in the stock
+  `_BASEALPHAMODE_PBRMAP _NORMALMAP` variant. Vertex colors (RGBA8, flag 32) carry H3VR's blend relative to the layer's
+  own mean color (clamped to 1), applied with `_VertexColorStrength` 1 (a property, no keyword; its exact formula is
+  unverified). Texels per meter near the firing point: 911-1367 (was 82 in the pictures).
+- **Clay thrower.** Its Alloy material has `_EMISSION` with color (12, 7.8, 1.5) and an `_EmissionMap`; the map was not
+  carried, so the whole body glowed white. The emission map is now set.
+- **Concrete pad (not fixed).** Its mesh (ThingLauncher, static-batched, 47 triangles) has consistent winding and
+  normals (top faces +Y), the ground is 0.3 m below its top, and no other renderer covers it; the top renders (31, 42,
+  37) and the lit side 155-180. Next step: a close picture of the pad from above.
+- **Vendo.** After the tables are built, the Vendo slides along its side axis until H3VR's folding table is 0.45 m clear
+  (facing kept); the self-test reports the shift and that no Vendo collider overlaps a table.
+- **Items on tables.** An item within 0.25 m of a table's footprint and top is placed inside the top (0.1 m from the
+  edges), 6 cm above it. CyberHandgun and its magazine (8.6, -5.3, 33.8) lie on H3VR's Ground_InnerRing1 (surface
+  -5.338 there).
+
+## Revision 2.2 (extractor 2.2.0, plugin 2.2.0, cache format 3)
+
+- **Ground blending.** Shipped Footlong Standard variants with transparency or alpha test (from H3VR2's 1,056
+  materials): `_ALPHAPREMULTIPLY_ON _BASEALPHAMODE_PBRMAP _NORMALMAP _SURFACE_TYPE_TRANSPARENT` (20), `_BASEALPHAMODE_PBRMAP
+  _NORMALMAP _SURFACE_TYPE_TRANSPARENT` (1), `_ALPHATEST_ON _BASEALPHAMODE_PBRMAP _NORMALMAP` (2, our foliage path), and
+  ALPHAROUGH/ALPHATINT ones. None takes a second, non-tiling mask, and no H3VR2 material uses vertex color, so the
+  blend is geometric plus a texture-alpha dither: the ground is subdivided (0.35 m triangles on Ground_Center, 2 m on
+  the inner rings), drawn once opaque with H3VR's layer 0, then layers 3, 2, 1 as alpha-tested overlays (queue 2450 +
+  layer, lifted 1.5 mm per layer) on the triangles where they have weight. Each overlay texture is H3VR's layer at full
+  resolution with a tiling, rank-equalized value noise (about 16 texels per cell) in its alpha; `_BaseColor.a = 0.5 /
+  (1 - c)` lets a fraction c pass the 0.5 cutoff, with c from H3VR's weights top-down (c3 = w3, c2 = w2 / (1 - w3), ...)
+  in 8 steps. Vertex tint dropped (it did not act). Ground_Center: 388,000 triangles. Unverified: that the alpha test
+  uses base alpha x `_BaseColor.a`.
+- **Vendo.** Placed out of the forward view: candidates step back from the kiosk spot along the kiosk's facing, then
+  sideways; the first spot clear of every prop by 0.45 m, more than 60 degrees from downrange, within 3.5 m of the
+  spawn, on the ground, wins; it faces the spawn. Check "Vendo beside the spawn" tests exactly that.
+- **Items on tables.** After spawning, an item that H3VR had on a table lies on its thinnest axis, long axis along
+  H3VR's yaw, resting on the top and moved inside its edges (4 cm).
+- **Pad.** New picture `pad_top` from above (6.4, 2.6, 2.2) toward the pad.
+
+## Revision 2.3 (extractor 2.3.0, plugin 2.3.0, cache format 3)
+
+- **Vendo in the air.** The ground ray (from 3 m up, layer 3) hit the Vendo's own top collider, so it was "dropped"
+  onto itself at y 2.00. The ground now comes from `RaycastAll` filtered to the level's own collider objects (the
+  Vendo and props ignored), for the first placement, the clear-spot search, and the self-test. The search tries the
+  kiosk spot stepping back, then a ring around the spawn (70-180 degrees from downrange, 1.8-6.5 m), with the
+  distance limit relaxed 3.5 -> 5 -> 7 m; every rejected candidate is logged with its reason.
+- **Items spawned twice.** `VaultItems.Spawn` ran at both `PlacePlayer` calls (44 day items were 22 x 2, the first
+  batch before the tables existed); it now runs once, after the props.
+- **Hangs.** No unbounded or scaled-time waits found in the build or the self-test (all waits are realtime with
+  limits); the likely cause is the player not rendering frames while unfocused. The self-test now sets
+  `Application.runInBackground = true`, marks stages with realtime limits (60 s; Hub boot 600 s; pictures 120 s;
+  Indoor Range load 90 s), fails a "watchdog" check, writes the summary, and quits with exit code 3 when one runs
+  over; a background thread ends the process with exit code 4 if no frame comes for 120 s.
+- **Pad top.** Cheap check only: its material (Alloy/Core `phong1`) has no packed map, metal 0, roughness 1. Roughness from
+  floats is now capped at 0.95 (harmless); otherwise left, as agreed.
+
+## Revision 2.4 (extractor 2.4.0, plugin 2.4.0, cache format 3)
+
+- **Vault flags.** Each vault element stores H3VR's FVRPhysicalObject flags (IsKinematicLocked, IsPickupLocked, plus
+  weapon states); `vault.py` now reads them and `props.py` uses them instead of guesses. Day vault: kinematic-locked
+  = SteelPlateGong, SteelRodWithPlinth x7, _FoldingTable x2, Destructobin, WoodStandeeSoldierRight x9 (pickup allowed
+  on the standees but kinematic), LockablePlatform; loose physics = ClayPotLarge x9, ClayPotSmall x7, SodaCanSarge x6,
+  ClayPigeonSmall/Large, SteelPlate10InchRound, ThingFlinger. The far gong (3.6, 16.7, 166) is now static; standees no
+  longer fall when hit (H3VR's are locked). `pickup` is recorded per prop for the grab work still to do.
+- **Extra stands.** The eleven `SteelTargets` stands H3VR ships switched off are dropped at load unless
+  `Gameplay.ExtraSteelStands` (default false) is on.
+
+## Revision 2.5 (extractor 2.5.0, plugin 2.5.0, cache format 4)
+
+H3VR's scripts are read with ILSpy's engine (`_analysis/tools/ilx`, already in the project) from the player's
+`h3vr_Data\Managed\Assembly-CSharp.dll` into `notes\analysis\h3vr_src\` (dev only): UberShatterable, SodaCan,
+Destructobin, VaultElement/VaultSystem, Damage, BallisticProjectile, Explosion, FVRPhysicalObject, SteelPopTarget,
+AudioEvent, FireArmRoundClass. Script fields without type trees are read by `tools\f45x\h1script.py` in H3VR's field
+order; every reader checks it consumed the object's bytes exactly (all pots, pigeons, standee parts, can: exact).
+
+**2a/2b lighting (cause found).** Mesh normals and spaces are right everywhere (all 1,029 meshes: face winding agrees
+with vertex normals except double-sided foliage cards; the pad is not static-batched and is in world space). The common
+factor of every wrongly lit surface is the material path: the pad (`phong1`) and the inner/outer ground rings use
+Footlong Standard's keyword set without `_NORMALMAP` (in H3VR2's content only 19 debug materials use it), or the
+normal-map set with no map assigned (the rings' blend overlays: shader default "bump"); every surface with a real normal
+map (center ground, trees, steel) renders right. Fix (plugin, `Materials.WithNormalMap`): PBR -> PBR_N, PBR_EMIT ->
+PBR_N_EMIT, and a flat 4x4 normal map in H3VR2's own layout (y in RGB, x in alpha, 128 = 0, linear; checked on
+Modern1911_N: R=G=B=y, A=x) on every _N material without a map. Config `Debug.FlatNormalMaps` (default on) turns it off
+for comparison. Light probes: all scene probes hold the level's SH, so probe anchors cannot differ; the self-test logs
+interpolated probes at four places. Self-test: pictures `boundary_east`, `boundary_south` (readings 3.5 m inside and
+outside the center piece; pass within 30 %), `pad_south`, `pad_north` (top must read above 60/255).
+
+**Breakables (items 4, 5, standees).** Extracted per UberShatterable (cache `breakables.shatter`): node, Core, C,
+integrity, DamageMults_PMEC, DamagePreMultCutoffs_PMEC, force flags, shard bodies (all levels, built switched off),
+pass-through targets, SpawnOnShatter effects with their points (body-relative poses), and AudEvent_Shatter (clips as
+WAV in `sfx\`, volume and pitch ranges). Values (H3VR):
+- clay pots (large and small share them): integrity 1000; mults P 5, M 10, E 10, C 40; cut-offs C 20. Projectile
+  breaks at blunt+piercing >= 200 (one hit or summed), explosive >= 100, collision (min(speed,10) x other mass (5 for
+  static) - 20) x 40 >= 1000, i.e. 9 m/s on the ground (about 5.7 m of fall with the pot's drag 0.45); damage
+  accumulates. 3 large shards (C cut-off 0: break again at 5 m/s on the ground), each with 3 small shards (C cut-off
+  500: never by collision). Effects: SmallParticles_Lots + DustMinor (clay-colored "smokey" dust, tint 1/0.62/0.42);
+  sound Claypot_Shatter_1-4, volume 0.28-0.30, pitch Random.Range(0.8, 0.5); shards: Shatter 0.1-0.2, pulverize 0.10-0.14.
+- clay pigeons: P x1000 (any bullet), C 40 cut-off 20; shards C x120. Sound ClayFlowerPot_ShatterComplex 0.4, pitch 1-1.1.
+- standee parts (7: Bottom, Chest, Head, LeftLower, LeftShoulder, RightLower, RightShoulder): no rigidbody, Core = the
+  part's mesh, mults P 5, M 2, E 5, C 20, cut-off C 5; on break the mesh goes, 2-6 pieces fall loose (ApplyForce and
+  directional force), DustMinor + meshparticles (wood chips), sound ww_woodclatter_1-4 0.30-0.34, pitch 1-1.2. Pieces:
+  P 5 (break again into chips at 200), never by collision. The standee body stays kinematic.
+- soda can (SodaCan): kinetic > 400 explodes (SodaExplosion_Omni: yellow mist, ExplodingCan sound, can destroyed;
+  MaxSodaForce 4); kinetic > Random(200, 400) ruptures (directional burst, ruptured mesh by hit side); projectile >= 0.5
+  crumples it and starts a spray (SodaSprayer + SodaSpray sound; pressure falls 0.1/s per spray, mass 0.4 -> 0.05).
+  Every hit pushes it by strikeDir x kinetic x 0.01 (impulse).
+- Mapping H3VR2 -> H3VR damage: H3VR's Dam_TotalKinetic is the energy the bullet lost in the object; H3VR2's hit events
+  carry mass and velocity before and after (ProjectileEvent.KineticEnergy - KineticEnergyAfter), summed over the hits;
+  blunt and piercing get half each (H3VR splits 10/90 to 90/10 by bullet type).
+- Effects: H3VR's particle prefabs rebuilt with Unity's ParticleSystem from the extracted modules (fx in the cache);
+  mesh chips use the level's Footlong Standard materials, dust billboards a particle shader found at runtime.
+
+**Items 1 (magazines).** Vault elements carry LoadedRoundsInChambers and LoadedRoundsInMag (FireArmRoundClass ints):
+day: both 7.62x54R clips 5 x FMJ, Sako 85 magazine 5 x FMJ, M1911 magazine 7 x FMJ, CyberHandgun magazine 10 x
+DSM_Slugger (33); night: clips 5 x FMJ, M2 Carbine magazine 30 x FMJ, STANAG 30 x FMJ. No gun is stored loaded or
+chambered (all chamber lists and gun magazine lists empty; no element is attached to another). H3VR2 loads containers
+with `RoundContainerUtil.TryLoadRoundContainer(go, roundItemDef, count)` (Magazine/StripperClip.LoadWithRound caps at
+capacity; ItemConfigSpawner does the same after Items.SpawnItem). Round choice: among the container's compatible rounds
+(ItemRoundContainerDef.CompatibleRoundTypes vs ItemRoundDef.ParentType), the name fragment for H3VR's class (FMJ:
+"_FMJ_", preferring the container's DefaultRound when it matches; DSM_Slugger: "PlusP" then "_JHP"), else DefaultRound.
+
+**Pickup rule (item 8).** H3VR: FVRPhysicalObject.IsInteractable/IsDistantGrabbable are false only when IsPickUpLocked
+(or pivot-locked); a kinematic-locked object can be grabbed (BeginInteraction makes its rigidbody dynamic while held;
+EndInteraction makes it kinematic again where it is let go). So standees (pickup allowed, kinematic-locked) are
+grabbable and freeze where released; gong, rods, tables, and bin are pickup-locked. DistantGrabbable is a per-prefab
+field (default true) that is not read (FVRPhysicalObject's layout is long); taken as true.
+
+**Bin (item 9).** H3VR's Destructobin (on the DestructionTrigger box): OnTriggerStay -> any collider whose
+attachedRigidbody has an FVRPhysicalObject, not the bin itself (p is null in the prefab), not in a quickbelt slot, not
+harnessed, with no parent transform, not a Sosig link: released from the hand if held, then Object.Destroy. No sound or
+effect.
+
+**H3VR2 side (from `port\src`).**
+- Grabbing (src/Grab.cs): H3VR2's runtime recipe (MultiGrabInstance, MeatmasTree): Rigidbody with gravity set, colliders,
+  then `Throwable` (requires and adds `Interactable`; implements `IDistantGrabbable`). Hands find candidates by
+  `OverlapSphere` on their `HoverMask` via `collider.attachedRigidbody` -> `Interactable` (no registry); distance grab
+  ray-casts `HoverMask | blocking`, then `Throwable.CanDistantGrab` (false for kinematic bodies unless
+  `canDistantGrabWhileKinematic`). No GrabPoint: the "free grab" keeps the hand's relative pose (GrabPoint needs a
+  HandPoseAsset). Props keep their colliders on Default (0) and get a trigger box on layer 7 (InteractionTrigger,
+  collides with nothing; MeatmasTree's grabbable proxies use it) in case the hover mask lacks Default; the self-test logs
+  the mask. H3VR2 never toggles isKinematic on grab, so the standees' H3VR kinematic lock is done with
+  `Interactable.OnFirstGrab/OnLastDrop`. Breaking releases the hand (`Interactable.ForceDrop`) and stops grabbing.
+  Not set: Throwable's impact sounds (`_audioProfile`, H3VR used AudioImpactController); empty means silent impacts.
+- Bin (src/Bin.cs): no despawn API exists in H3VR2; ItemDestroyerGate and the Vendo's RecyclR `Object.Destroy` the item
+  root (`SerializableObjectRoot`), every body of a `CompoundRigidbody`. The bin does the same, skips stored/worn items
+  (`Storable.IsInStorage`, H3VR's quickbelt rule) and Sosig links, drops held items first (`ForceDrop`, no throw), and
+  destroys this level's grabbable props (pots, cans, ...). Shards are not physical objects in H3VR and stay.
+- Hits: `ProjectileCbHitSend` calls `IGetHit` only on the hit collider's own GameObject, so a relay sits on every
+  collider. FragExplosion fires real fragments (100 random, plus up to 3 aimed per hittable within 10 m); a Harmony
+  prefix on `FragExplosion.Explode` notes explosions so fragment hits within 12 m and 0.5 s count as H3VR's Explosive
+  class (H3VR2's hits carry no class). H3VR's Explosion also damaged each collider separately; here each fragment hit is
+  separate.
+- Particles: H3VR2 uses ParticleSystem prefabs widely; the billboard shader is the pipeline's
+  `defaultParticleMaterial.shader` (URP Particles/Unlit), else a named URP particle shader; mesh chips use the level's
+  Footlong Standard materials. Sounds: everything in H3VR2 is FMOD; H3VR's clips play through Unity AudioSources (3D,
+  logarithmic 1-500 m; the soda effects keep their AudioSource settings), with H3VR's speed-of-sound delay.
+
+**Self-test additions (Autotest.cs).** Stage "lighting checks": light probes at four places; pictures
+boundary_east/south with center/surround readings (check within 30 %); pad_south/north with top and side readings
+(check top above 60/255). Stage "behavior checks": magazines and clips (round count vs min(stored, capacity)); a .45
+ball round (477 J) through `IGetHit.OnHit` on a large pot (shattered, body gone, shards active, effects, sound); a 5.56
+round (1,767 J) on a can (exploded, mist particles alive, sound) and a .22 (142 J) on another (logged); a .45 on a
+standee's head (mesh off, pieces loose, standee kinematic and still); pots dropped from 10 m and 0.4 m (one breaks);
+gong still over 4 s; grab components plus the hands' own overlap and distance-grab ray on every grabbable prop; the
+10-inch plate grabbable and locked props not; standees kinematic with distance grab allowed; a gun and a can pushed
+into the bin volume deleted; an M67 spawned with `Items.SpawnItemAsync` and its `HandGrenade.Explode` (private, by
+reflection) next to a pot and a can moved 30 m off the range (pot shattered, can gone).
+
+**Open after 2.5 (needs a game run).** Whether URP's particle shader variant for transparent billboards exists in the
+player; the hover mask; the frag fragments' deposited energy at range (H3VR's explosion damage curve is per prefab and
+not read); `Wav.ToClip` for the 16 effect clips; whether the flat-normal fix matches H3VR's brightness at the boundary
+(self-test readings).
+
+## Revision 2.6 (extractor 2.6.0, plugin 2.6.0, cache format 5)
+
+**2.5's run.** The day log's "ArgumentException: The entity does not exist" came from the self-test only: its hand-built
+bullet was handed to every IGetHit on the collider, including the game's own `SurfaceMaterial`, which reads the
+projectile's ECS entity (a real hit has one). It ended the behavior coroutine after the magazine check, so the
+breakable, drop, gong, grab, bin, and grenade checks of 2.5 did **not** run (38 of 38 in the level stage). The mod's
+relay reads only the hit events' own fields, so players cannot hit this. Now the self-test calls only the mod's relay,
+and every test group runs inside `Guard`, which turns an exception into a failed check and lets the others run.
+
+**Steel hit sounds (H3VR's ReactiveSteelTarget).** Read per object (`h1script.reactive_steel`): the gong rings
+MetalTargetHit2 (volume 0.40-0.45, pitch 0.85-1.2); the 10-inch plate, hanging plates, tombstones and diamonds
+MetalTargetHit1 (0.35-0.40, 0.7-1.2); rods and stand hangers MetalTargetHit1 (0.10-0.15 / 0.30-0.40, pitch 1.2-1.5);
+all refire 0.1 s, pool GenericLongRange. Rule: projectile damage only; volume range x clamp(kinetic x 0.0025, 0.05, 1);
+delay distance to the head / 343 + 0.04 s (scene setting DampenSteelTargetHitSounds, x 0.3, not read: taken as off).
+H3VR's pooled sources (resources.assets `PooledSource_<type>`) are extracted (cache `breakables.pools`) and every H3VR
+sound now plays with its pool's settings: GenericLongRange min 1, max 250 m, custom rolloff (1 at 1 m, 0.459 at 68 m,
+0 at 250 m, H3VR's tangents), spread 80 degrees, doppler 1; Generic (pots, standees) max 150 m with H3VR's 1/distance
+curve; the soda effects keep their own AudioSources (custom curves kept). The gong at 167.8 m: attenuation 0.071, heard
+volume about 0.03 for a full-energy hit, delay 0.529 s. Not rebuilt: bullet-hole decals, the extra "force juice" impulse
+(H3VR2's ballistics already push the plates; the gong is kinematic), the SteelPopTarget signal.
+
+**Distance grab.** InteractionHand.DistanceGrab teleports the object to TargetItemPosition; with no GrabPoint that is
+`hand.TransformPoint(grabInfo.interactablePos)`, the offset recorded at the grab, i.e. where the prop already was. A
+Harmony postfix (`DistanceGrabFix`) puts the prop's collider point nearest the palm onto the palm
+(`animator.GetUnanimatedPalmPosition`), rewrites `grabInfo.interactablePos` (a public field), and moves the body there;
+Throwable then holds it in the hand. Direct grabs are unchanged (held where touched, the hand in its free pose, as before).
+Hand poses are not needed: the free pose is the game's own for objects without grab points. Self-test: DistanceGrab on
+the 10-inch plate (or another free prop), surface-to-palm under 5 cm after 1.5 s.
+
+**Night pad check** compares the pad's top with the ground beside it (at least 70 %); day keeps the 60/255 floor.
+
+## Revision 2.6.1 (plugin 2.6.1; extractor 2.6.0 and cache format 5 unchanged)
+
+From 2.6's first full behavior run (day 52/5, night 55/4):
+- **Pot shot, 2 of 3 shards (day).** The mod is right, the check was wrong: the pot's large shards have collision
+  cut-off 0 (H3VR), so one flung onto the ground at 5 m/s or more breaks again at once (the run's 4 effects = the pot's
+  2 + one shard's 2). The check counts shards released (active or themselves shattered) and logs how many broke again.
+  New picture `pot_break` from 1.4 m a few frames after the hit. Particle shader: 2.6 fell through to `Sprites/Default`
+  (the pipeline's default particle material was not usable and Shader.Find found no URP particle shader). URP draws
+  legacy passes without a LightMode tag (SRPDefaultUnlit), and Sprites/Default is alpha-blended with vertex color x
+  tint x texture, so the dust should render, but its blend is fixed (the soda spray's additive look becomes alpha).
+  2.6.1 first takes the shader of a ParticleSystemRenderer the game has loaded whose shader is
+  "Universal Render Pipeline/Particles/*" (e.g. the hands' distance-grab particles); the log names the choice.
+- **Gong.** Every value passed; the check compared H3VR's clip name with the Unity clip's name ("F45 " prefix). Fixed.
+  Loudness: H3VR's GenericLongRange pool outputs to the "Enviroment" group of its Master mixer
+  (Master > SFX > Ducking > Enviroment, every fader 0 dB). Effects on the way: Enviroment compressor (threshold -3 dB,
+  attack 10, release 20, make-up 0 dB) and a -12.3 dB send to the reverb return; Ducking: duck volume (sidechained from
+  the player's gunfire, make-up 0); Master: compressor (threshold -1 dB, make-up 0) and a 22 kHz low-pass. No make-up
+  gain anywhere, so H3VR's direct level is the AudioSource's volume x its custom curve, as built (0.03 at the spawn).
+- **Grab check** counts only props still in one piece; earlier checks had broken two pots and binned a can.
+- **Bin.** The objects deleted were the test's own (a shotgun shell by day, the M4A1 at night); the bin deleted nothing
+  of the level by itself. The repeated lines came from OnTriggerStay arriving per collider and per physics step until
+  Destroy takes effect; each object is now handled once. The check's condition was self-contradictory; fixed.
+- **Can and grenade.** H3VR's SodaCan explodes above 400 kinetic whatever the damage class, and H3VR's Explosion gives
+  PointsDamageMax x falloff to every collider regardless of material. H3VR2's fragments pass through a thin can and lose
+  little energy, so explosive hits now count the fragments' full (incident) energy. The check reports the can's hits.
+- **"Can't add component to object that is being destroyed"** appears in both logs at scene activation before the mod
+  builds anything and at application quit after the level was unloaded (check: 0 of its objects alive); the mod adds
+  no components at either time. Not the mod's.
+
+## Revision 2.7 (extractor 2.7.0, plugin 2.7.0, cache format 6)
+
+**Grenade blast as in H3VR.** H3VR's frag explosion (FistVR.Explosion on `FragGrenadeExplosionSound_Shrapnel`, the frag
+explosion in the weaponry_support bundle; read with `h1script.explosion`, exact field layout, 4-float keyframes): radius
+10 m, PointsDamageMax 10,000, DamageCurve over distance (0.45 m -> 1.0, 1.21 m -> 0.297, 7 m -> 0.02, clamped), x 0.5
+outdoors (Explosion.Explode: 1.5/1.2/1.0 only in indoor sound environments), damage per collider in the sphere (no
+per-object dedupe), 90 % blunt and 10 % piercing, class Explosive; plus 120 shrapnel BallisticProjectiles at 150-400 m/s.
+The M219's link to this prefab runs through a file outside that bundle and was not traced; it is H3VR's frag explosion
+(the other Explosion prefabs there are the cyber frag, a shaped charge, and shotgun specials). Built: the Harmony prefix
+on H2's FragExplosion.Explode applies that radius damage to every collider with the mod's relay (`Explosions.Blast`);
+H2's fragments stay projectiles (deposited energy), standing in for H3VR's shrapnel, so nothing is counted twice.
+Not rebuilt: H3VR's line-of-sight test (x 0.01 behind its blocker layer; nothing in this level is on it). At 1 m a can
+takes about 2,150 (bursts above 400); a pot breaks from any collider within about 7 m (x 10 against 1,000).
+
+**Particles.** 2.6.1 used the shader of a game particle renderer but built its own material. 2.7 clones a loaded game
+material on "Universal Render Pipeline/Particles/Unlit" (preferring an alpha-blended transparent one), so keywords and
+blend state are a shipped variant, then sets the texture, color, and blend factors (incl. alpha blend factors). The
+self-test takes `pot_break_015`, `pot_break_040`, and `can_mist_015` and logs, per particle system, count, bounds, start
+size and color, renderer, material, shader, keywords, base texture, color, queue, and layer.
+
+## Revision 2.7.1 (plugin 2.7.1; extractor and cache unchanged)
+
+**Invisible barrier around the gong (headset report).** Cause: the borrowed Indoor Range's `_Ballistics` object carries
+H3VR2's `GlobalProjectileDelete`, whose box (read from its scene bundle: center (-3.25, 0, -39.3), extents (38.3, 30.1,
+83.8), i.e. x -41.5..35, y -30..30, z -123..44.5) is where bullets may live: BallisticFreezeSystem freezes any projectile
+outside it and deletes it after FreezeDeleteTime (1 s), with no hit and no impact effect. Everything past z 44.5 (the
+gong at z 166 and the ground around it) and above 30 m was unreachable; a shot from close by still hit, because the
+first flight step is resolved before the freeze check. Colliders were ruled out: near the gong and along the line from
+the firing point there are only the outer-ring ground mesh (not convex), the gong's own collider, a tree, and a standee;
+no Air surfaces; the gong is pickup-locked so it has no grab volume; projectiles ignore triggers anyway
+(ResolveFlightJob: QueryTriggerInteraction.Ignore, mask BallisticsEventManager.LayerMask, default -1). Fix
+(src/Ballistics.cs): the level sets the box to its own extent (every static renderer of the variant, about x -3,640..
+3,630, y -320..270, z -3,630..3,700 (the far scenery), plus 50 m around and 500 m up; the scene's box included), as the game's procedural levels do
+(GridLevelGenerator -> GlobalProjectileDelete.SetBounds), and restores the scene's box on leaving. Self-test "bullets
+reach the gong and the ground out to 200 m": the box must hold every path; from the firing point to the gong and to 100
+ground points (every 10 m to 200 m, offsets -30..30 m) a ray with the game's mask and trigger rule must first hit its
+target (or level terrain that hides it), solid and with a SurfaceMaterial; every blocker is logged.
+
+## Revision 2.7.2 (plugin 2.7.2; extractor and cache unchanged)
+
+- **Pot drop "regression" (the test).** The game log shows `[Pause] OnApplicationFocus(False)` / `Game Paused!` during the
+  2.5 s real-time wait of the drop check: the window lost focus, the game paused itself (time scale 0), and both pots
+  hung in the air until the wait ended; nothing touched the breaking rule (2.6.1 and 2.7 measured 7.2 m/s -> 643 per
+  impact). The check now waits 4 s of game time (up to 60 s real), logs the 10 m pot's height and speed every 0.25 s,
+  and says if the game was paused.
+- **Bullet paths.** The 4 "blockers" of 2.7.1 were visible objects (the Vendo, the clay thrower, a steel plate, a
+  standee). The check now fails only on a trigger, something invisible (no enabled renderer on the collider, its
+  parents, or its body), or a path leaving the bullet box; it reports the gong's own path explicitly and logs every
+  stop. The Vendo's colliders have no SurfaceMaterial in the game's own prefab, as in the Indoor Range: bullets stop on
+  them with the global ballistic material and ProjectileCbHitSend's default impact effect, as they do there.
+- **Wood and clay chips were never drawn.** The 2.7.1 game log has "No mesh data available for mesh ... on particle
+  system ... Read/Write Enabled" 60 times: mesh-mode particles need CPU-readable meshes, and the effect meshes were
+  uploaded non-readable. They are now loaded readable (a separate copy for the effects).
+- **Dust and mist material.** 2.7.1 cloned the game's sparks material (MAT_SparksIndividuals: `_ALPHATEST_ON
+  _EMISSION _SURFACE_TYPE_TRANSPARENT`): the alpha test cut the soft "smokey" dust away. The template is now scored
+  (transparent, alpha blend, no alpha test, no emission), and the clone has alpha test and emission switched off.
+
+## Revision 2.8 (extractor 2.8.0, plugin 2.8.0, cache format 7: re-extract)
+
+The clay thrower (vault prop `ThingFlinger`, prefab `Thingflinger` in `assets_resources_objectids_toytargetstools`)
+works, with H3VR's own panel operated through H3VR2's UI interaction. Analysis: `notes\analysis\h1_flinger.py`
+(prefab dump -> `flinger_dump.txt`), `h1_flinger_ui.py` (panel -> `flinger_ui.txt`), `h1_flinger_assets.py`,
+`h1_wrappers.py`; decompiled `FistVR.ThingFlinger` in `h3vr_src\part3.cs`, `OptionsPanel_ButtonSet`,
+`FVRPointableButton`, `FVRPointable`, `VaultObject`, `EventModule` in `h3vr_src\part7.cs`.
+
+**What H3VR's ThingFlinger is (facts from H3VR's script and data).** A `SignalsDevice` (an `FVRPhysicalObject`):
+Rigidbody 5 kg, `IsPickUpLocked` false, `DistantGrabbable` true; the vault element is loose (not kinematic-locked), so
+it is grabbable and throws from wherever it stands. It does **not** hold clay pigeons of its own: it is a "thing
+flinger". The player puts any physical object on the tray on its top and presses SCAN OBJECT: `AttemptToScanObject`
+runs `Physics.OverlapBox(ScanningBed.position, ScanningBed.localScale * 0.5, ScanningBed.rotation, LM_Scan (layers 0
+and 10), triggers included)`; the first collider whose attached rigidbody is an `FVRPhysicalObject` (not the thrower
+itself) with a known ItemID is scanned (`VaultSystem.ScanObjectToVaultFile`, relative to the object itself, so its
+offset is zero) and beep 0 plays; otherwise "nothing scanned" and beep 1. A held object scans as an empty buffer while
+the thrower still counts as loaded. The original object stays where it is (H3VR spawns a hidden copy into the device).
+The default vault scene (`Friendly45Default` / `Friendly45DarkDefault`) has no object contained in the thrower (every
+`VaultObject.IsContainedIn` is -1) and no signal connections: H3VR starts with nothing scanned, and the vault's
+`m_isSwitchedOn` True only calls `BeginProgram(0.1)` after 0.1 s, which logs "CANNOT START PROGRAM". The two clay
+pigeons lie on the folding table beside it for the player to scan. Vault flags (both levels): elevation index 3,
+velocity 3, spread 3, auto delete 4, program length 3, wave size 0, time between waves 2.
+
+| Control (panel row) | H3VR label | Values (from the buttons' own labels = the script's tables) | Default (vault) |
+| --- | --- | --- | --- |
+| Launch Elevation | degrees | 0, 15, 30, 45, 60, 75, 90 | 45 |
+| Launch Velocity | m/s | 1, 3, 6, 10, 15, 25, 50 | 10 |
+| Launch Spread | "degress" (sic) | 0, 0.1, 0.5, 1, 5, 15, 30 | 1 |
+| Auto Delete | sec | 1, 2, 3, 4, 5, 10, 30 | 5 |
+| Program Length | waves | Infinite, 1, 2, 3, 5, 10 | 3 |
+| Wave Size | num targets | 1, 2, 3, 4, 5, 6, 10 | 1 |
+| Time Between Waves | sec | 1, 2, 3, 4, 5, 6, 10 | 3 |
+| SCAN OBJECT | | scan the tray | |
+| START (5-10 sec delay) / START NOW | shown only when something is scanned and no program runs | first throw after Random.Range(5, 10) s / 0.1 s | |
+| STOP | shown only while a program runs | ends it (beep 1) | |
+| CLEAR TARGETS | always shown | destroys every live copy (beep 1) | |
+
+Rules (`ThingFlinger` code, re-implemented in `src\Flinger.cs`): every value button calls `Button_SetX(i)` (beep 0) and
+its set's `SetSelectedButton(i)` (the persistent calls of H3VR's `Button.onClick`, read from the bundle). Per frame:
+the barrel `MoveTowards` the chosen elevation at 90 degrees per second and is set to `localEulerAngles (-elevation, 0,
+0)` (at level start it swings from 0 to 45 in 0.5 s); `TargetRoutine`: a program is `ProgramLength - 1` further waves
+(infinite for index 0) of `WaveSize` targets 0.2 s apart, `TimeBetweenWaves` between waves (so one target per wave and
+1 s gives a throw every 1.2 s plus a frame), then it switches off and the panel updates. `FireTarget` (once per frame
+at most): H3VR's fire sound (`AudEvent_Fire`: 4 clips, volume 0.2, pitch 1.40-1.43, pool Generic, at the muzzle, after
+distance(head, thrower) / 343 s); a copy of the scanned object at the muzzle, turned to the muzzle, then turned by
+`(insideUnitCircle x 3 summed) x spread` as (pitch, yaw) degrees in its own space; velocity = its forward x the launch
+velocity (no spin); kinematic lock off; grenades, molotovs, and the like are armed (`AutoSplode`, `RemoteIgnite`). Each
+copy is destroyed after the auto-delete time (`Object.Destroy` of its root; H3VR's `UberShatterable` leaves the shards as
+children of the root, so they go with it). There is no cap: H3VR's settings allow at most about 100 live copies (waves
+of 10 every 3 s, 30 s auto delete). Beeps (`AudEvents_Beep`, pool GenericClose, at `PanelSoundOrig` = the screen):
+beep 0 pitch 1.4, beep 1 pitch 1.2, both volume 0.2. Not rebuilt: H3VR's Gameplanner signal input (`InputPorts[0]`
+fires a target), `EventModule` receivers (H3VR's event links between devices), `AudioImpactController` impact sounds.
+
+The panel (`H3VR_Flinger_Arm/H3VR_Flinger_Screen/Canvas`): world-space canvas 1000 x 730 units at 0.000513 m (0.51 x
+0.37 m), tilted 30 degrees toward the player behind the thrower, CanvasScaler reference 100 px/unit, dynamic 2; rows
+`0_Title` (H3 logo, "Place object on scanner, hit 'SCAN OBJECT', set desired options, then hit 'START'"), `1_Scanning`
+(SCAN OBJECT, the scanned-object label: empty, or "Scanned Object: " + H3VR's DisplayName), `Settings` (the seven
+rows; hidden while a program runs), `8_StartStop`. Sprites: `MeatFortressMenu9Slices` (BC7 1024, 9-slice, border 24)
+and `H3LogoButton(White)`; texts in Roboto Slab Bold (buttons) and Regular (labels), size 24. H3VR's interaction:
+`FVRPointableButton` (the hand's pointer, range 2 m; trigger down invokes `Button.onClick`); hover color lerps from
+`ColorUnselected` (0.572, 0.421, 0, 0.472) to `ColorSelected` (1, 0.736, 0, 0.472) at 5 per second; in a button set the
+chosen button's unselected color is the set's `SelectedColor` (1, 0.736, 0, 0.472), the others `UnSelectedColor`
+(0.572, 0.421, 0, 0.472), hover `HighlightedColor` (1, 0.844, 0.409, 0.472). The offline picture
+`cache\previews\thrower_panel.png` draws the panel from the cache (starting state).
+
+Thrown clay pigeon (H3VR's `ClayPigeon_Regulation`/`_Oversized`): 0.1 kg, drag 0.45; integrity 1000; projectile x1000
+(any bullet breaks it); collision (min(speed, 10) x 5 for static ground - 20) x 40, so it breaks on landing at 9 m/s or
+more; 4 shards (0.05 kg). The mod's existing `F45Shatter` applies to every copy.
+
+**How H3VR2 does in-world panels (from `port\src` and the Indoor Range's scene tree, `indoor_tree_full.txt`).** World
+panels (VendOS apps, the pause and wrist menus, the debug menu, paper target display) are UGUI world-space canvases
+with `GraphicRaycaster` + XRI 3.3's `TrackedDeviceGraphicRaycaster` + `UiInteractorsVisibility` (+ `CanvasScaler`,
+`CanvasGroup`). Each hand (`Left/Right Controller`) has an XRI `NearFarInteractor` (the UI ray, with a curve visual) and
+an `XRPokeInteractor`; XRI's `XRUIInputModule` turns them into pointer events (`TrackedDeviceEventData`), which
+`TrackedDeviceGraphicRaycaster` ray-casts (or sphere-casts for the poke) against the canvas's graphics. Buttons are
+UGUI `Button`s with `Footlong.SharedUI.ReactiveButton` (FMOD hover / click / exit events on pointer enter / click / exit)
+and sometimes `XRPokeFollowAffordance`. `UiInteractorsVisibility` registers the canvas with the player's
+`UiInteractorsManager`, which switches the ray objects on while the head is within 2.5 m of a registered canvas and
+looking within 45 degrees of it, and the poke within 0.5 m, unless that hand holds or hovers an interactable.
+`VolumetricUI` (wearables menu) plays a 0.3 haptic when an element is hovered.
+
+**Mechanism used.** The panel is built at runtime exactly that way (no asset bundle needed): a world-space `Canvas` on
+the thrower's body at H3VR's canvas pose and scale, `CanvasScaler` (H3VR's values), `GraphicRaycaster`,
+`TrackedDeviceGraphicRaycaster`, `UiInteractorsVisibility` (far and near), on the layer of the game's own tracked-device
+canvases, event camera = the head camera. H3VR's 139 panel objects are rebuilt in order with their RectTransforms,
+`Image`s (H3VR's sprites from the cache, `Sprite.Create` with H3VR's rect, pivot, pixels per unit, and 9-slice border),
+and texts as `TextMeshProUGUI` with H3VR's own Roboto Slab (the font data written to `cache\ui\*.ttf`, loaded with
+`TMP_FontAsset.CreateFontAsset(path)` as a dynamic SDF font; when TMP's mobile SDF shader is not in the player, the
+game's own TMP font shader is used for it; when the font cannot be made, the game's UI font; the log line
+"clay thrower: ... fonts: ..." says which). Buttons get `F45PanelButton` (pointer enter / exit / down / up / click),
+which re-runs `FVRPointableButton`'s colors and invokes H3VR's persistent calls; button sets are `F45ButtonSet`. So the
+game's own ray and poke hover and click them with no patch. H3VR's beeps play on click; on hover the game's own hover
+sound (the FMOD event copied from a loaded `ReactiveButton`) and a 0.3 haptic tick on the nearer hand. Cloning a game
+prefab was not used: no loaded H3VR2 panel matches H3VR's layout, and the components above are all a panel needs.
+
+**Thrown copies.** `LevelBuilder.BuildSet` (refactored out of `Bodies`, `BuildBreakables`, `BuildGrabbing`) builds a
+body set from the cache; the level build uses it for all bodies, the thrower for one prop (`SpawnPropCopy`: the scanned
+prop's root and shard bodies, moved to the muzzle pose, kinematic locks off), so a copy has the same renderers,
+colliders, `F45Shatter`/`F45SodaCan`/`F45Steel`, hit relays, and grabbing as the level's props. Every prop root carries
+`F45Prop` (cache path, H3VR id, H3VR DisplayName), which is what the scan looks for; copies can be scanned again. H3VR2
+items (guns, magazines, rounds: a `SerializableObjectRoot` with an `ItemDef`) are scanned too and thrown as fresh items
+through `Items.SpawnItemAsync` (as the Vendo spawns), velocity set on all their bodies. Copies live under the level's
+`Thrown` object; auto delete and CLEAR TARGETS destroy the root and every shard body of the copy. Safety cap: 128 live
+copies (the oldest goes first; H3VR's settings never reach it). The bullet box (2.7.1) covers the whole level; nothing
+else deletes rigidbodies. Everything is destroyed with the scene; `F45Flinger.Current` clears.
+
+**What differs from H3VR.** Grenades and other throwables are not armed when thrown (H3VR2's `HandGrenade` has no
+public arming call); thrown items are fresh (H3VR's vault copy kept rounds, attachments); a flung Destructobin has no
+bin trigger; the Gameplanner signal port and EventModule are not rebuilt; the thrower's impact sounds are silent (as for
+every prop). The hover and click feel is H3VR2's (ray or poke, hover sound, haptic) rather than H3VR's pointer laser;
+the 2 m pointing range of H3VR does not apply (H3VR2's ray range does). Labels are TextMeshPro, so line metrics may
+differ slightly from Unity's legacy Text.
+
+**Self-test (stage "clay thrower checks", 240 s; `src\AutotestFlinger.cs`).** Buttons are pressed through the game's
+UI path: a ray through the canvas's `TrackedDeviceGraphicRaycaster` from 0.4 m in front of the button, the topmost
+graphic must belong to that button, then the input module's enter / down / up / click / exit events
+(`ExecuteEvents`). Checks: thrower built with its panel; every H3VR control (components, 53 buttons, 7 sets with as
+many buttons as values); starting state (vault indices, nothing scanned, START/STOP hidden, label empty); barrel at
+45; thrower loose and grabbable; SCAN with an empty bed finds nothing; a clay pigeon put on the tray is scanned (label
+"Scanned Object: Clay Pigeon Small"); all 48 value buttons set their value and light; START NOW with one wave of two:
+two throws 0.2 s apart, program ends; launch speed 10 m/s along the muzzle, 45 degrees up (spread 0); the first
+pigeon shot in the air (.45 ball through the hit relay) breaks; the second lands by H3VR's collision rule and is gone
+with its shards after the 3 s auto delete; START waits 5-10 s and STOP ends it; automatic mode (infinite, waves of 1,
+1 s) throws every 1.2 s and stops on STOP; a thrower turned 90 degrees throws along its own muzzle; CLEAR TARGETS
+removes every copy. Pictures `thrower_panel` (0.55 m in front of the panel), `thrower`, `thrower_pigeon_flight`. After
+the return to the Hub: "nothing of the clay thrower left".
+
+**Only the headset can confirm:** that the game's ray and poke actually show and click on this canvas (XRI's
+interactor UI settings, `UiInteractorsManager` registration), the hover sound and haptic, how Roboto Slab renders
+through TMP in the player, the panel's readability and size in the headset, and the feel of throwing (ranges match
+H3VR's numbers).
+
+**Status:** run on the desktop in 2.8 (see 2.8.1).
+
+## Revision 2.8.1 (plugin 2.8.1; extractor 2.8.0 and cache format 7 unchanged)
+
+First desktop run of 2.8: day 72/3, night 74/3, no exceptions. Panel, fonts (Roboto Slab via TMP's own
+`TextMeshPro/Mobile/Distance Field`), scanning, all 48 value buttons, START NOW, launch speed and direction, a pigeon
+shot in flight, automatic mode, and the turned thrower passed. The three failures were the self-test's, not the mod's:
+- **Check 63 (pigeon left alone).** The detail printed "collision: ?" because the pigeon had been auto-deleted and a
+  destroyed Unity object compares equal to null, so the check failed on its own reference. The logged path (y 4.64 ->
+  -0.49 at 6.1 m/s, then no further sample) is a pigeon still falling toward ground below y 0 downrange of the pad (the
+  range falls away; the pad base is at -0.89), not one falling through: thrown copies are built by the same
+  `BuildSet` as the level's props (colliders on layer 0, solid, enabled, convex, colliding with the level's layer 3,
+  as the pot-drop check shows). The check now samples every frame while the copy exists (broken, came to rest, last
+  position), compares the rest height with the level ground under it (`OnGround`), and passes when the pigeon either
+  broke by a recorded collision or came to rest on the ground, and was then deleted with its shards.
+- **Check 64 (START).** The preceding picture's one-throw program was still running (it ends 0.2 s after the throw;
+  the picture was taken 0.12 s after it), so START was hidden, as H3VR hides it while a program runs; the 0.08 s
+  "delay" was that program's timer. The mod shows START / START NOW again once a program ends (check 60 confirms).
+  The check now waits for the program to end first (`WaitIdle`).
+- **Check 67 (CLEAR TARGETS).** "via Backing" is the button's own child image named Backing (every H3VR button has
+  one); the check already required the top hit to belong to the button. It failed on `before >= 3`: the settings
+  presses before it went to a hidden Settings panel (the turned thrower's program was still running), so only one copy
+  existed. It now waits for the program to end, and every settings press in the stage is recorded; any failure fails
+  the check. New check "every shown button is the top hit of the UI ray over it" (all shown buttons after the scan,
+  with START / START NOW shown), and the START NOW check also requires STOP to be the top hit while running.
+
+## Revision 2.8.2 (plugin 2.8.2; extractor 2.8.0 and cache format 7 unchanged)
+
+2.8.1's run (day 72/4, night alike): "every shown button is the top hit" failed for START and START NOW (top hit the
+row `8_StartStop`); STOP was not the top hit while running; START (5-10 s) could not be pressed; three settings presses
+hit a "Backing" that belonged to nothing.
+
+**True hierarchy and order** (cache nodes, as built; sibling path in brackets):
+`Canvas` > `Backing` [0] (1000 x 730, the whole panel, raycast) > rows `1_Scanning` [1], `0_Title` [2], `8_StartStop`
+[3], `Settings` [4] (no graphic). `8_StartStop` (row image 1960 x 120 at scale 0.5, raycast) > `BTN_Start` [3.0] (TMP
+text 270 x 35 at scale 2 = the button, raycast) > `Backing` [3.0.0] (1000 x 180 at 0.28: the button's tinted plate,
+raycast), `LBL_ScannedObjectTitle` [3.1] ("Start/Stop:", raycast, its rect x -967..-490 overlaps START NOW's -591..-253),
+`BTN_Stop` [3.2] > `Backing`, `BTN_ClearTargets` [3.3] > `Backing`, `BTN_StartNow` [3.4] > `Backing`. A settings row,
+`Settings/2_LaunchElevation` [4.0]: row image (raycast) > `BTN_Selection_0` [4.0.0] > `Backing`, `BTNSet_Cat` [4.0.1]
+(no graphic), label [4.0.2] (raycast), six more buttons [4.0.3-8] each with its `Backing`. Every button is drawn after
+(above) its row, and its Backing is its own child, so in a drawn panel each button's graphics are on top.
+H3VR never used these raycast flags: its pointer (`FVRPointable`) ray-casts colliders, and its UI `Button`s have
+`interactable 0`.
+
+**Cause.** XRI's `TrackedDeviceGraphicRaycaster.ShouldTestGraphic` skips a graphic whose `depth` is -1 ("not processed
+by the canvas"), which is every graphic activated since the canvas last drew (depth is assigned when the canvas batches
+at the end of the frame). The self-test ray-cast in the same frame as the change: right after SCAN (START / START NOW
+just shown: the row image under them was the top hit), right after START NOW (STOP just shown), and right after
+`WaitIdle` returned in the frame the program ended (START and the whole Settings subtree just shown again: the top hit
+was the row image or the canvas's root `Backing`, which belongs to no button). 2.8.1's "START NOW pressed via Backing"
+in the CLEAR TARGETS line was the CLEAR press (always shown); the START NOW press there failed silently, which is why
+only one copy existed. A real hand meets the same one-frame window (a trigger press in the very frame a button
+appears goes to the row), and in any frame every row image, label, and the title was a raycast target with no handler.
+
+**Fix (panel).** After the buttons exist, every graphic that belongs to no button and is not the panel's full-size
+backing is made a non-target (`raycastTarget` false): 7 row images, the labels, the title's logo and text. The root
+`Backing` stays a target so the ray rests on the panel, under everything (`F45Flinger.PanelBacking`). The log line
+"clay thrower: ... UI raycast targets: ..." gives the counts. Inherent and documented: a button shown this frame is
+raycast from the next frame on (the same for every UGUI panel in the game); during that frame only the panel backing
+can be hit there, never a row or label.
+
+**Self-test.** `WaitReady` waits (game time, real-time limit) until no program runs (when asked) and until the canvas
+has drawn every shown button (`depth != -1` on each of its own graphics: exactly XRI's condition), and the check lines
+say when it had to wait and for what. The top-hit check runs in three states, nothing scanned / scanned and idle /
+program running, at five points per button (center and four corners inset 15 % of the union of its own graphics'
+rects, i.e. its text and Backing), and also fails on any shown raycast target without a handler other than the panel
+backing. STOP is tested at five points during the START NOW program once drawn; START must be the top hit again after
+STOP. Every settings press waits for `Ready` first; START NOW presses whose result was discarded now count as
+failures in the CLEAR TARGETS line. The log dumps `8_StartStop` and `Settings/2_LaunchElevation` as the raycaster sees
+them (each graphic's sibling path, raycast flag, depth, rect, owning button). The ray results are ordered by depth then
+XRI's index (stable), as the EventSystem orders one canvas's hits.
+
+## Revision 2.9 (plugin 2.9.0; extractor 2.8.0 and cache format 7 unchanged: no re-extract)
+
+Each pickup prop is held the same way every time, with a hand pose borrowed from an H3VR2 item, tunable by the player
+in a text file. Code: `src\Grips.cs` (F45Grips), `src\AutotestGrips.cs`; analysis: `notes\analysis\h2_grabpoints.py`
+(dumps every GrabPoint of item bundles with its HandPoseAsset's palm pose, and the item's renderer and collider boxes),
+output `h2_grabpoints.txt`.
+
+**How H3VR2 holds an item (port\src).**
+- `Footlong.GrabPoint` (a MonoBehaviour on a child of the item) holds `mainPose` (a `HandPoseAsset`: `leftHandPose` and
+  `rightHandPose`, each 26 bones, bone 1 = the wrist in grab-point space, so the mirroring is authored per asset),
+  `alternatePoses` (blended poses), a grab shape (private `shape`: Point, Cylinder, Edge, Ball, BoxEdges; Cylinder and
+  Edge run along the grab point's forward for `shapeLength`; `shapeRotationRounding` snaps the hand around it),
+  `poseMatching` (Wrist or Controller), `holdPoseInfluence`, `allowHandedness`, `rotationWeighting`, grip `audio`/`haptic`.
+  It has no Awake/OnEnable, so one can be added at runtime.
+- `Interactable.grabPoints` is a serialized list; `AddGrabPoint` / `RemoveGrabPoint` change it at runtime. With at least
+  one grab point the hand's hover (`GetBestInteractableAndGrabPoint`) and its grab use `GetBestGrabPoint`: distance from
+  the hand's hover point to each grab point's shape, weighted by how close the hand's palm rotation is to the pose's.
+- Holding (`InteractionHand.TargetItemPosition/Rotation`, Wrist matching): the item is moved so that
+  `grabPoint * GetPalmHoldPose(hand)` (shape offset, then the pose's palm: wrist * palm bone, plus (0, -0.024, 0.0191) in
+  the palm frame, then the blended hold offset) lands on the hand's unanimated palm; `grabInfo.easeIn` blends there from
+  where it was grabbed. `HandAnimator.SetGrab(grabPoint)` shows the grab point's blended pose on the hand.
+- Distance grab (`InteractionHand.DistanceGrab`): `Throwable.preferredGrabPoint` or `GetBestGrabPoint`, then `ForceGrab`
+  with it, `easeIn` 1, and the item is teleported to the target. The mod's `DistanceGrabFix` (2.6) returns at once when
+  `grabInfo.grabPoint` is set, so with a grab point the game's own path brings the grip to the hand; props without one
+  (switched off, standees, thrower) still get 2.6's pull.
+- Poses live in the item bundles or in shared `footlong.base_dedup_*` bundles (the plate pose `_Generic_ThinPlate` is in
+  `footlong.base_dedup_a98c8278`); they load with the item's prefab. The plugin loads the prefab as the game does,
+  `ItemDef.Prefab.GetHandleAsync()` (polled, never waited on), reads it without instantiating it, holds the
+  `ObjectHandle` while the level is up, and releases it in `F45Grips.OnDestroy` (the level's object, destroyed with the
+  scene); nothing of it is copied into the mod or the cache.
+
+**Candidates considered** (renderer sizes from the bundles; palm poses in `h2_grabpoints.txt`):
+
+| Item | Grip | Size | Verdict |
+| --- | --- | --- | --- |
+| LootItem_JuiceGlass `_Grab` (pose LootItem_JuiceGlass_Grab) | Cylinder on the axis, 4 snaps | 70 mm across, 130 mm tall | **can**: same diameter as the can (70 mm), the game's own hold of a cylinder this size |
+| LootItem_Thermos `_GrabPoint` (Module_Generic_Handle1) | Edge, handle | 69 x 249 mm, handle | a handle grip, not a body grip |
+| LootItem_CoffeeMug / BeerMug (HandleGrab, HandleGrab_Side) | Edge, handle | 80-100 mm | handle grips; the props have no handle |
+| Grenade_M84Stun `_MainGrab` (M84Grenade_MainGrab) | Point | about 60 x 132 mm | a grenade's spoon hold (thumb on the lever); wrong for a can |
+| Grenade_M67 `_MainGrab` (M67Grenade_MainGrab) | Point | about 60 mm ball | a ball hold |
+| LootItem_Bowl_Small / Bowl_Large `_Grab` | Cylinder, 4 snaps | 140 x 70 / 210 x 85 mm | cup hold under a shallow bowl (palm 46 / 80 mm from the axis); the pots are 180 / 300 mm tall flower pots, too deep for it |
+| LootItem_Plate_Small / Plate_Large `_Grab1-4` (`_Generic_ThinPlate`) | Edge 60 / 150 mm, 4 around the rim | 180 x 25 mm / about 270 mm | **pigeons, 10-inch plate** (disc edge), and **pots** (the same edge grip turned upright on the rim: thumb outside, fingers inside) |
+
+Standee (0.75 x 1.62 m board, 20 kg) and clay thrower (0.66 x 1.0 x 1.2 m machine): no single sensible grip; free hold.
+
+**Grab points built** (computed at runtime from both geometries; values from the cache and the dumps, prop frame,
+meters; the log line "grips: <id>: first setting" gives the exact ones):
+
+| Prop | Borrowed | Rule | Grab point (copy 0) | Copies |
+| --- | --- | --- | --- | --- |
+| SodaCanSarge (70 x 110 mm) | LootItem_JuiceGlass / `_Grab`, shape kept (Cylinder, 4 snaps) | on the axis at the glass's height fraction (38.5 %); rotation = the glass's, axis to axis | (0, -0.012, 0), (-90, 0, 0) | 1 |
+| ClayPigeonSmall (110 x 25 mm) | LootItem_Plate_Small / `_Grab1`, Point | 5 mm in from the edge, 2.5 mm above the top of the widest band, as on the plate | (0.050, 0.0025, 0), (0, 0, 120) | 8 about y |
+| ClayPigeonLarge (275 x 62 mm, scale 2.5) | LootItem_Plate_Large / `_Grab1`, Point | same | (0.1325, 0.0025, 0) | 8 about y |
+| SteelPlate10InchRound (254 x 10 mm, axis z) | LootItem_Plate_Large / `_Grab1`, Point | same, normal = z | (0.122, 0, 0.0075), (90, 0, 0) | 8 about z |
+| ClayPotSmall (180 mm, scale 0.6) | LootItem_Plate_Small / `_Grab1`, Point | the plate edge turned upright: plate edge -> pot up, plate top -> out of the wall; 5 mm below the rim top, 2.5 mm outside the outer wall | (0.092, 0.085, 0), (0, 180, -150) | 8 about y |
+| ClayPotLarge (300 mm) | same | same | (0.152, 0.145, 0) | 8 about y |
+
+Mapping: for a disc, the item's frame (x = radial to its grab point, y = its normal, z = x cross y) is mapped onto the
+prop's (x = `Side`, y = the prop's thin axis, z = x cross y); for a pot rim the item's x goes to the pot's up axis and its
+y to the pot's outward radial. The plate item's own numbers (inset 5 mm, 2.5 mm above its top) come from its bounds and
+grab point at runtime. Offline check (scratch simulation of the same math with the dumped palm poses): the palm lands
+24 mm from the can's axis (the glass: 24 mm in a 35 mm radius, i.e. the game's own fit), 15 mm in from the disc edges, and
+inside the pot rim with the thumb side outside. Grab points have lossy scale 1 (child scale 1 / the prop's scale), so
+the poses stay in meters on the scaled pigeon and pot. Both hands use the same grab point; the pose asset supplies the
+left and right hands (mirror authored by the game). Thrown copies of a prop get the same grab points
+(`BuildGrabbing` registers them).
+
+**Settings file** `<plugin folder>\Friendly45Range.grips.json` (next to the DLL; `tools\install.py` copies only the
+DLL, README, and tools\, the extractor writes only into cache\, so neither touches it; install.py says it was kept).
+Written on the first level load once the borrowed prefabs are in (the computed defaults), and again only when an
+entry for a present prop is missing (the user's values are kept; a file that does not parse is never overwritten).
+Per prop id: `enabled`, `item`, `grabPoint`, `shape` (point | borrowed), `position` [m] and `rotation` [deg, Unity Euler]
+of copy 0 in the prop's frame (null = compute), `axis` and `copies` (grab points turned about that prop axis through
+its origin), `move` [m] and `turn` [deg] (nudges in the prop's own axes: the prop moves by `move`, and turns by `turn`
+pivoting at the grip; grab point = (R(turn)^-1 * rotation, position - move)), `about` (written by the plugin: which way
+the axes point for that prop). One grab point for both hands (no per-hand values: the asset holds both). Polled once a
+second (real time) while the level is loaded; a changed entry is validated (numbers finite and bounded, the item
+found, the grab point present with a pose, copies 1-32) and applied to every prop of that id not being held; held ones
+get it when let go (`OnLastDrop`). A rejected entry keeps the previous setting (or the free hold) and is logged with
+the reason; an unreadable file keeps everything as it was. A changed `item` is loaded on demand.
+
+**Self-test (stage "grab and bin checks", limit raised to 300 s).** For every prop kind with a grab point: a direct
+grab with the right hand (`InteractionHand.ForceGrab(interactable)`, the hand's own Grab: grab point chosen by
+`GetBestGrabPoint`) and a distance grab with the left (`DistanceGrab`), each must end (3 frames in a row within 2 s of
+game time) with the palm within 10 mm and 3 degrees of `grabPoint * GetPalmHoldPose(hand)`, the grab point one of the
+prop's, the hand animator showing it with the borrowed pose, and the mod's pull not used; the line logs the item, grab
+point, and pose asset. Pictures `grip_<id>_a/_b` of the held prop from two sides when the hand model is drawn by a
+camera with the head camera's mask (logged either way, with the renderers found). The settings file is copied to the
+self-test's folder and edited there (never the player's): `move` y + 0.02 on the can must move its grab point 20 mm
+down its axis and the next grab must still fit; `enabled` false on the 10-inch plate must remove its grab points and give
+a free-hold grab, and 2.6's "a distance grab brings the prop into the hand" runs there unchanged (the mod's pull);
+then back on the player's file, as it was. A pot held by its grab point and shot must release the hand; a standee must
+be dynamic while held and kinematic where let go. The bin check follows unchanged.
+
+**Only the headset can confirm:** that each borrowed pose looks right on these props (finger contact, the can's
+height, the rim pinch on the pots, which way the thumb goes on the discs), the feel of the 8 rim grips (which one the
+hand takes), the axis descriptions in the file's `about` lines (worked out from the pose data), and the grip sounds.
+
+## Revision 2.9.1 (plugin 2.9.1; extractor 2.8.0 and cache format 7 unchanged; self-test only, the grips are unchanged)
+
+2.9's desktop run (day 83/7, night 85/7): every prop held by its own grab point with the borrowed pose shown, but
+"palm 0.0 mm and 180.0 degrees" after every distance grab, the prop meters from the palm after every direct grab, and
+the large pot dropped by the distance grab.
+
+**The 180 degrees is the measuring stick, not the grips.**
+- The can's grip is an exact copy of the game's juice glass grip: the same pose asset and the same grab-point
+  rotation in the body (-90 degrees about x, logged), on a cylinder of the same 70 mm diameter. If the can were held
+  backwards, the game's own glass would be held backwards too.
+- `InteractionHand.TargetItemRotation` (Wrist) is `palm * Inverse(grabPoint * hold) * item`. Once applied,
+  `grabPoint * hold == palm` exactly, so a correct palm frame always reads 0 degrees. The test computes
+  `Quaternion.Angle(grabPoint.rotation * GetPalmHoldPose(hand).rotation, animator.GetUnanimatedPalmRotation())`.
+- `Quaternion.Angle` returns exactly 180.0 only when the dot product is 0. The same 180.0 came for two different pose
+  assets, both shapes, and both hands. Only a zero quaternion produces that.
+- `HandAnimator.GetUnanimatedPalmRotation()` is `transform.rotation * defaultPalmPose.rotation`, and `defaultPalmPose`
+  is set only in `HandAnimator.Start`. A hand whose Start never ran has a `default(Pose)`, so its rotation is
+  (0, 0, 0, 0), while its palm position is the hand's origin. That fits "0.0 mm" (the target position does not depend
+  on the palm rotation).
+- Numeric check (scratch `angle_proof.py`, the game's formulas, the glass's right-hand palm rotation):
+  - with a real palm frame, the reading is 0.0 degrees;
+  - with a zero palm frame, it is 180.0 degrees, and the game's own target rotation is itself (0, 0, 0, 0).
+- This is consistent with the run's other facts:
+  - the props were still held after 2 s with no button pressed, so `InteractionHand.Update` (`CheckIfShouldDrop`)
+    never ran;
+  - `grabInfo.easeIn` never rose (it rises only in that Update, by (1 - e) * 8 dt per frame);
+  - the hand renderers were not drawn.
+
+Conclusion: in that desktop session the game's hands were not running (no headset). The construction is not flipped.
+2.9.1 proves this on the next run instead of asserting it.
+
+**How a direct grab brings an item into the hand** (port\src):
+- `Grab` records the item's pose relative to the hand (`interactablePos` and `interactableRot`) and sets `easeIn` to 0.
+- `InteractionHand.Update` raises `easeIn` toward 1 (about 95 % in 0.4 s).
+- `TargetItemPosition` and `TargetItemRotation` blend from the recorded offset to the grab-point pose by `easeIn`.
+- `Throwable.OnFixedUpdate` drives the body toward that target by velocity. A target more than 2 m away in one step
+  zeroes the velocity and teleports the body, but only within 3 m of the head plus the item's size.
+- There is no joint and no affixment. A direct grab happens where the hand touches the item (hover overlap). With
+  `easeIn` stuck at 0, the item stays at its recorded offset, which is why it stayed 3-10 m away in the 2.9 test.
+
+**Large pot.** The untracked hands lay at y 0.24. The large pot hangs 0.145 m under its rim grip with a 0.15 m
+half-height, so the distance grab teleported it partly into the ground; the depenetration impulse counts as a hard
+collision under H3VR's rule. The new test logs whether it broke. No distance-grab size or mass limit exists in the code
+(`autoDropDistance` is infinite by default).
+
+**Self-test changes:**
+- The hand state is logged before and after: object active, InteractionHand and HandAnimator enabled, palm-frame
+  length, palm position, whether the hold update runs, the renderers (enabled, active, layer), and which cameras draw
+  the hands' layers.
+- Inactive hand objects and disabled InteractionHand/HandAnimator are switched on for the grip checks, as in a headset
+  session, and put back at the end (a `finally`).
+- A hand lying under 0.7 m above the ground is raised to 1 m through its controller transform, and restored.
+- Each grab sets the hand's own `doNotDrop` timer, so the game's Update does not drop the prop for want of a pressed
+  grip on a desktop without controllers.
+- **Measuring stick:** LootItem_JuiceGlass is spawned through `Items.SpawnItemAsync` and put through the identical
+  direct and distance grab. It must pass before the props are judged.
+- A direct grab now brings the prop to the hand first (8 cm in front of the palm, as it lay), then calls `ForceGrab`;
+  the game's ease-in does the rest.
+- Each measurement also requires unit-length palm and hold quaternions, and logs `easeIn`, whether the hold update
+  ran, and whether the prop broke.
+- Grip pictures switch the hand renderers on and add their layers to the picture camera's mask, two angles per prop,
+  then restore them.
+
+Tolerances are unchanged (10 mm, 3 degrees).
+
+## Revision 2.9.2 (plugin 2.9.2; extractor 2.8.0 and cache format 7 unchanged; self-test, plus a collision note)
+
+2.9.1's day run: 85/6. With the hands switched on, the 180 degrees went (unit frames, ease-in 1), and the grip
+pictures show the gloved hands. What remained:
+
+**1. The 10 mm / 3 degree bound was a guess, tighter than the game's own hold.** The game's juice glass, after a direct
+grab, read 7.3 mm / 7.7 degrees. The props read alike: can 7.4/5.7, small pot 8.9/2.8, pigeons 7.3/10.1 and 7.4/4.2,
+plate 5.0/2.7. The game's velocity-driven hold settles a few mm and degrees off the ideal, through gravity and the
+hold spring. Now:
+- Every grab is measured after the same settle time: 2.0 s of game time, with no early exit. 2.9.1 measured some
+  grabs at 0.5 s and others at 2 s.
+- Two game items are spawned as measuring sticks, one per borrowed pose: LootItem_JuiceGlass (the can's pose) and
+  LootItem_Plate_Small (the plate-edge pose for the pigeons, the plate, and the pots).
+- A stick's own check fails only when the item is not held by its grab point with its pose, has degenerate frames, or
+  reads over 25 mm / 20 degrees.
+- Each prop must be within the stick of the same pose asset plus 5 mm and 5 degrees, in the same grab type (direct or
+  distance), and never over 25 mm / 20 degrees.
+- The prop's and the stick's numbers are logged side by side with the limit.
+- The file-edit check uses the glass's limit.
+
+**2. The large pot broke on a direct grab. Cause: the test, not the grip.**
+- The 2.9.1 log shows that raising the hands did not hold. Both palms were back at y 0.16 m, about 6 cm apart (the
+  untracked controllers are written back to the device's empty pose every frame).
+- The test put the 30 cm pot's center 8 cm in front of the palm. That put it into the ground and around the other hand;
+  the push-out counts as a hard collision under H3VR's rule.
+- Now the pose drivers on each hand's chain (PoseDriver, TrackedPose, XRController, ControllerPose by type name) are
+  switched off for the checks. An `F45HandHold` (execution order -32000; FixedUpdate, Update, LateUpdate, and
+  onBeforeRender) keeps each controller 1 m above the ground, 35 cm in front of the head and 30 cm to its side (left and
+  right apart). Everything is restored afterwards, and the chain of behaviours is logged.
+- A direct grab puts the item, as it lay, with its near side 30 mm in front of the palm and its bottom at least 2 cm
+  above the ground. The log says what its box overlapped there.
+- A shattered prop's last damaging collision now names the other collider (and whether it is kinematic), and the grip
+  lines print it.
+
+**What H3VR does with a held breakable** (`notes\analysis\h3vr_src`):
+- `UberShatterable.OnCollisionEnter` has no exemption for a held object, nor any grace period after a grab or a release:
+  damage = (min(relative speed, 10) x other mass (5 when it has no rigidbody, clamped 0.1-10) - cut-off) x mult.
+- `Shatter` releases the hand (`ForceBreakInteraction`).
+- `FVRPhysicalObject` keeps a held object's colliders on Default; it moves them to NoCol only in a quickbelt slot.
+- H3VR also eases a held object to its grip (`m_pos_interp_tick` / `m_rot_interp_tick` at Position/RotationInterpSpeed).
+
+The mod's rule is the same as H3VR's (`F45Shatter.Collided`) and stays so. Swing-in speed of our hold:
+- The game's ease-in target moves at about 8 x the remaining offset per second, so swinging a 30 cm pot through 90
+  degrees moves its far side at most about 3 m/s at the start.
+- The pot's rule (cut-off 20, x 40 against 1,000) needs 9 m/s against static ground in one hit, and does no damage
+  under 4 m/s.
+- So the ease cannot break a pot. A teleport into a static collider, whose push-out is not bounded by the ease, can.
+
+**Remaining risk for players, not mitigated** (it would deviate from the game's own behaviour): `DistanceGrab`
+teleports the item straight to the hold pose. If a player distance-grabs a large pot with the hand within about
+30 cm of the ground (crouching, the hand low), the pot, which hangs about 30 cm under its rim grip, lands partly in the
+ground, and the push-out can shatter it. H3VR flew distance-grabbed objects in by velocity instead. Watch for it in the
+headset.
+
+## Revision 2.9.3 (plugin 2.9.3; extractor 2.8.0 and cache format 7 unchanged: no re-extract)
+
+**Headset report on 2.9.2: broken pots and cans show no cloud.** The chips (mesh particles) still showed; only the
+billboard systems (the pots' `DustMinor`, the cans' `SodaExplosion_*` mist) were missing.
+
+**Cause: the cloned particle material fades out with distance.** Billboards use a copy of a loaded game material on
+`Universal Render Pipeline/Particles/Unlit` (2.7, 2.7.2). The candidates were scored only on transparency, alpha blend,
+alpha test, and emission. The first one with the top score won, in `Resources.FindObjectsOfTypeAll` order. Both of the
+game's always-loaded candidates in `footlong.base`, `gloomParticle` (alpha) and `emberParticle` (additive), carry
+`_FADING_ON` (URP camera fading) with `_CameraNearFadeDistance` 3, `_CameraFarFadeDistance` 1.5, so
+`_CameraFadeParams` is (3, -0.667). This was read from the bundle with `notes\analysis` tooling (scratch `pmats.py`).
+URP's `CameraFade` is `saturate((eyeZ - near) * y)`, so:
+- the cloud is fully visible within 1.5 m of the eye;
+- it fades between 1.5 and 3 m;
+- it is invisible beyond 3 m.
+
+The 2.9.2 self-test logged exactly this template (`gloomParticle` of the game's `Gloom Particles Ambient`). Its pictures
+are taken from 1.2-1.6 m, so the mist rendered brightly and the dust faintly. In the headset, pots and cans are shot
+from more than 3 m, so nothing showed. The clone kept the template's keywords and parameters. No other path changed the
+material: `Fx.cs`'s spawn path, the effect parent (the level's `Effects` object, not the prop), and the layer are the
+same in the 2.8 `BuildSet` refactor as before. Whether 2.7.2 picked a different material first depended on what was
+loaded and in what order. The choice was never deterministic.
+
+**Fix (`src\Fx.cs`).**
+- The template score adds 8 for a material with none of the view-dependent keywords (`F45Fx.ViewKeywords`:
+  `_FADING_ON`, `_SOFTPARTICLES_ON`, `_DISTORTION_ON`, `_FLIPBOOKBLENDING_ON`, `_COLORADDSUBDIFF_ON`,
+  `_COLOROVERLAY_ON`, `_COLORCOLOR_ON`, `_NORMALMAP`).
+- Ties go to the ordinal-first name, so the choice is stable.
+- Every billboard copy has those keywords switched off. The plain `_SURFACE_TYPE_TRANSPARENT` variant ships: 53 of the
+  game's Particles/Unlit materials use exactly that set (`h2_material_keywords.json`).
+- The copy's parameters are made neutral too, in case a nearby variant still has a keyword:
+  - `_CameraFadeParams` (0, 1e6), `_CameraFadingEnabled` 0;
+  - `_SoftParticleFadeParams` 0, `_SoftParticlesEnabled` 0;
+  - `_DistortionEnabled` 0, `_FlipbookBlending` 0.
+- The choice is now logged once per level in normal play ("particle shader: ..."), so a headset log shows it.
+
+**Self-test (stage "behavior checks").**
+- `BillboardsLive` checks every billboard system of the pot's dust effect at the 0.15 s picture, and of the can's mist.
+  It requires:
+  - the renderer is on and has live particles;
+  - the material's shader is the one `F45Fx` chose, and the surface is transparent;
+  - the blend the mod made it for: alpha SrcAlpha/OneMinusSrcAlpha, additive SrcAlpha/One;
+  - no `_ALPHATEST_ON`, `_EMISSION`, or view keyword, and queue 2501 or higher;
+  - visibility 1.0 from 0.3 m to 1 km by URP's own fade formula (`F45Fx.Visibility`).
+- New checks:
+  - "pot dust cloud: live particles, the intended particle material, visible at any distance";
+  - "can mist: ... visible at any distance";
+  - "can mist visible from 7 m". This takes pictures `can_mist_far_before` and `can_mist_far_015` of a third can from
+    7 m, before and 0.15 s after a 5.56 hit. The patch at the cloud must change by 8/255 or more.
+- `pot_break_far_before` and `pot_break_far_015` (a second large pot from 7 m, readings logged, not judged: the clay dust
+  is a soft, short puff whose reading depends on the background).
+- `pot_break_015`, `pot_break_040`, and `can_mist_015` are kept. `F45Fx.Describe` now prints gradient start colors and,
+  per system, its blend and visibility at 1, 3, 10, and 50 m.
+
+**Grip checks (AutotestGrips.cs) left as in 2.9.2.** The user verified the grips in the headset. On the desktop, the
+2.9.2 hand pinning gives meaningless readings, even for the game's own items. Going back to the 2.9.1 handling is not a
+cheap revert (no 2.9.1 source is kept), so the stage is unchanged and its failures on the desktop are expected.
+
+**Only the headset can confirm:** the clouds at shooting distance, through the stereo path.
+
+## Revision 3.0 (plugin 3.0.0; extractor 2.8.0 and cache format 7 unchanged: no re-extract)
+
+Goal (the user's request): H3VR's lighting and fog 1:1, and a "Friendly 45" page in the Configure app with Shadow
+Quality, Texture Quality, and Ambient Occlusion, using H3VR's option names, values, and defaults. AO is off by default.
+Status:
+- Done: the investigation below, fog (already H3VR's values; now checked exactly), the settings page and config, and
+  Texture Quality (works).
+- Not drawn yet: shadows and SSAO. They need a shader bundle that only the Unity editor can build (see "What the lead
+  builds"). Their rows are shown dimmed until that bundle is present.
+
+### What H3VR has (read from the player's H3VR install; Unity 5.6.7f1)
+
+Scripts are decompiled with `_analysis/tools/ilx`; data is read with UnityPy. The scratch readers are in the session
+scratchpad `f45j\h1\` (`ggm.py`, `ppread.py`, `scenepp.py`, `uiopts.py`), and each consumes every byte of its object.
+The scenes are level11 = `Assets/Scenes/Friendly45/Friendly45_New.unity` (day) and level39 = `Friendly45_Dark.unity`
+(night).
+
+**Rendering.**
+- Player settings: Linear color space, Forward on every tier, FP16 HDR, single-pass stereo, linear light intensities.
+- Head camera (`[CameraRig]Fixed/Camera (head)`): HDR, MSAA, near 0.02, far 3500, FOV 60.
+- The camera has a PPv2 `PostProcessLayer` with volume layer TransparentFX, no anti-aliasing, and fog enabled. PPv2's
+  fog pass runs only in Deferred, so it does nothing here.
+- No other image effect is on the camera: no SSAOPro, global or height fog, Amplify effect, or volumetric fog anywhere
+  in the two scenes or their shared assets.
+
+**Lights.**
+- Day: one directional light, color (1.8, 1.768, 1.681), intensity 1, Realtime, Soft shadows. Strength 1, resolution
+  "use quality settings", bias 0.05, normal bias 0.02, near plane 0.2, culling everything, no cookie.
+- Night: one spot light, color (1.006, 1.104, 1.2), intensity 1, range 5.53, angle 95, Soft shadows. Resolution High,
+  bias 0.005, normal bias 0, cookie, culling all layers except 29.
+- Neither scene has lightmaps or Enlighten (baked and realtime GI both off, no lightmaps). Night has a light-probe set;
+  day has none.
+
+**Ambient and reflections.**
+- Day: Trilight, sky (0.612, 0.745, 0.847), equator (0.480, 0.543, 0.499), ground (0.383, 0.457, 0.313), intensity
+  1.5. Reflection is Custom (EnvCapture1), intensity 1, 1 bounce. Sky is a 6-sided skybox rotated 243.9 degrees.
+- Night: Skybox ambient, intensity 0.4, baked ambient probe about 0.004. Reflection is the generated skybox
+  reflection.
+
+**Fog (RenderSettings, the only fog H3VR has here).**
+- Day: on, ExponentialSquared, density 0.0003, color (0.8745, 0.8902, 0.8980).
+- Night: off.
+
+**Post-processing.** `FVRSceneSettings` on `[SceneSettings_Hickock45]` holds `Vol_AO`, `Vol_Bloom`, and `Vol_CC`.
+These are three global PPv2 volumes (weight 1, priority 0, layer TransparentFX), and they are the same in both scenes.
+- `Post_CC_Default_Aces_Hickock` (ColorGrading):
+  - HDR grading with the ACES tonemapper;
+  - temperature 9.5, tint 0, saturation 3, contrast -15, post-exposure 1.0 EV, hue shift 0;
+  - identity curves; channel mixer and lift/gamma/gain at their defaults.
+- `Post_Bloom_Default` (Bloom): intensity 1, threshold 1, soft knee 0.5, diffusion 7, mobile-optimized.
+- `Post_AO_Default` (AmbientOcclusion):
+  - Multi-scale Volumetric Obscurance, quality Medium, intensity 0.5, radius 0.25;
+  - thickness 2, ambient only, color black;
+  - noise filter tolerance 0, blur tolerance -4.6, upsample tolerance -12.
+  - Its component is disabled in the scene. `UpdateGlobalPostVolumes` switches it on when the option is On.
+
+**Options (FistVR.PerformanceOptions, OptionsScreen_Quality, GM.RefreshQuality).** The panel is
+`OptionsCanvas_3_GraphicsOptions`, titled "Graphics Options". Its rows, in order:
+- "Select Level": Ultra, High, Medium, Low, Potato, Turbo Potato, Custom. Default High.
+- "HDR Color Correction": Off, On. Default On.
+- "Bloom": Off, On. Default On.
+- "SSAO (CRAZY EXPENSIVE)": Off, On. Default Off.
+- Shown only under Custom:
+  - "Realtime Shadows": On, Off;
+  - "Anti Aliasing (MSAA)": 8x, 4x, 2x, Off;
+  - "Texture Filtering": On, Off;
+  - "Realtime Shadow Resolution": 4, 3, 2, 1;
+  - "Realtime Shadow Distance": 320, 160, 80, 40;
+  - "Realtime Shadow Cascades": 4, 2, 1;
+  - "Soft Particles": On, Off;
+  - "Particle FX Collision Quality": 4, 3, 2, 1;
+  - "Max Pixel Lights": 4, 2, 1, 8, 16.
+
+  The Custom defaults are the lowest settings.
+
+`RefreshQuality` calls `QualitySettings.SetQualityLevel(level)`, then forces the cascade splits to (0.0159, 0.173,
+0.42) and the two-cascade split to 0.1. H3VR's own (hidden) developer note says the level "primarily effects lighting
+quality (how many lights can be active at once, shadow distance, and shadow quality)".
+
+The quality levels in `globalgamemanagers` (texture quality is Full Res on every level):
+
+| Level | Shadows | Resolution | Cascades | Distance | Pixel lights | MSAA | Aniso | Soft particles |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Ultra | All (hard + soft) | High | 4 | 320 m | 4 | 4x | Force | on |
+| High | All | High | 2 | 160 m | 4 | 2x | Force | on |
+| Medium | All | Medium | 1 | 80 m | 4 | 2x | Force | off |
+| Low | off | Low | 1 | 0 | 4 | off | Enable | off |
+| Potato | off | Low | 1 | 0 | 1 | off | off | off |
+| Turbo Potato | off | Low | 1 | 0 | 1 | off | off | off (LOD bias 0.7) |
+
+### The three settings (src\Graphics.cs)
+
+| Row | Options (order) | Default | What each option means (H3VR's values) |
+| --- | --- | --- | --- |
+| Shadow Quality | Ultra, High, Medium, Low, Potato, Turbo Potato | High | H3VR's "Select Level" for these levels' shadows (table above): Ultra 4 cascades / 320 m / High (2048 map), High 2 / 160 m / High (2048), Medium 1 / 80 m / Medium (1024), Low, Potato, Turbo Potato: no realtime shadows. Custom is left out: it is H3VR's way to set the shadow values one by one, and these levels follow the named levels |
+| Texture Quality | Full Res, Half Res, Quarter Res, Eighth Res | Full Res | Unity's texture quality (masterTextureLimit) names. H3VR has no row for it and uses Full Res on every level |
+| Ambient Occlusion | Off, On | Off (the user's wish; also H3VR's default) | H3VR's "SSAO (CRAZY EXPENSIVE)": PPv2 MSVO with the values above |
+
+Behavior:
+- Config: section "Friendly 45 Settings" (`ShadowQuality`, `TextureQuality`, `AmbientOcclusion`) in the mod's BepInEx
+  config. It is saved on every change.
+- The settings apply when the level is built (`F45Graphics.Apply` after the build). A change made inside the level
+  applies at once, through `SettingChanged`.
+- Texture Quality leaves out the top 0-3 mip levels of the mod's own textures:
+  - `Assets.Texture(..., skip)` uploads from the chosen mip. A block-compressed level keeps sides that are multiples
+    of 4, and at least one further mip is kept.
+  - A change inside the level re-reads each texture from the cache folder (`LevelBuilder.RebuildTextures`). Every
+    material the level made is pointed at the new texture, and the old one is destroyed.
+  - The game's own textures, `QualitySettings.globalTextureMipmapLimit`, and the URP asset are not touched.
+    `TextureMipmapLimitGroups` has no runtime `CreateGroup` in this player, so a group was not an option.
+  - So leaving the level needs no restore, and the self-test checks that the game's values are the same before and
+    after.
+
+**The page (`F45SettingsPage`).**
+- RETUBED's `ConfiguR` raises `PortPagesRequested` after its own tabs and rows exist, and the Recomp pages use the same
+  hook. The mod subscribes by reflection.
+- It adds the tab with `PortAddPage("friendly45", "Friendly 45")`. Its rows use ConfiguR's own prefabs through
+  `PortAddRow`:
+  - Shadow Quality and Texture Quality are `FreeVendOSSlider` rows in whole steps, whose value read-out shows the
+    option name (RETUBED's StepRow pattern);
+  - Ambient Occlusion is a `VendOSToggle` (Off/On).
+- `F45TabOrder` keeps the tab after every tab whose key starts with "recomp", whatever order the hooks ran in. It
+  re-checks twice a second, because the PSVR2 tab can be added later.
+- Without the hook (another RETUBED build), there is no page. Any exception is logged and leaves the menu unchanged.
+- Without the shader bundle, Shadow Quality and Ambient Occlusion are dimmed and not interactable. This is RETUBED's
+  own inapplicable-row look: CanvasGroup with alpha 0.35.
+
+### Fog
+The mod already applies H3VR's own RenderSettings fog from the cache: day ExponentialSquared 0.0003 with H3VR's color,
+through a `FogVolume` (Custom), because `FogManager` rewrites RenderSettings every frame. Night has none. Both match
+H3VR 1:1. Footlong Standard ships only `FOG_EXP2` variants, which is exactly H3VR's mode. H3VR has no other fog: PPv2's
+fog is deferred-only, and no fog component exists. The Hub's fog is restored on exit, as before.
+Self-test: "fog equals H3VR's" (mode, density, and color within 0.002, or off at night) and a `far_hills` picture
+(600 m down the range).
+
+### What H3VR2's renderer can do (evidence)
+
+Two scanners were run (scratch, session scratchpad `f45j`):
+- `shvar.py` lists each shader's passes and per-pass variant keyword sets, from the `m_PlayerSubPrograms` keyword
+  indices.
+- `player_shaders.py` lists every shader in `RETUBED_Data` (globalgamemanagers.assets, resources.assets,
+  sharedassets0, unity_builtin_extra).
+
+What they found:
+- **No ShadowCaster pass anywhere.**
+  - `footlong.base`'s 66 shaders (Footlong Standard, URP Lit/Unlit/Particles, all Shader Graphs) have only Forward and
+    DepthOnly passes.
+  - The player's own shaders are URP's internal post and blit shaders, three terrain-detail shaders (Forward,
+    DepthOnly, DepthNormals), and built-in extras whose `Legacy Shaders/VertexLit` and `Legacy Shaders/Diffuse` lost
+    their shadow passes.
+- **No receiver.** Footlong Standard's forward pass has 880 player variants. None has `_MAIN_LIGHT_SHADOWS*` or
+  `_SHADOWS_SOFT*`, and `_SCREEN_SPACE_OCCLUSION` is not even among its 66 keywords. The URP asset has main-light
+  shadows off, and the renderer (Forward+, native render pass) has one feature, `OnTilePostProcessFeature`.
+- **URP's SSAO and screen-space-shadow shaders are not in the build.** Neither "Hidden/Universal Render
+  Pipeline/ScreenSpaceAmbientOcclusion" nor "Hidden/Universal Render Pipeline/ScreenSpaceShadows" exists. The
+  built-in `Hidden/Internal-ScreenSpaceShadows` exists in `unity_builtin_extra`. It is the built-in pipeline's
+  collector, which relies on that pipeline's own shadow-map setup and stereo layout. It is not usable from URP without
+  a working matching setup, and that cannot be tested here.
+- **Lightmaps exist**, but they cannot carry sun shadows:
+  - `LIGHTMAP_ON` (and `DIRLIGHTMAP_COMBINED`) variants ship for every material class the mod uses (`_NORMALMAP`,
+    `_ALPHATEST_ON _NORMALMAP`, `_EMISSION ...`).
+  - Neither `LIGHTMAP_SHADOW_MIXING`, `SHADOWS_SHADOWMASK`, nor `_MIXED_LIGHTING_SUBTRACTIVE` ships. So a realtime sun
+    is always added in full on top of a lightmap, and a lightmap cannot take the sun away where it is shadowed.
+  - Marking the sun as baked would take it off every dynamic object: guns, hands, Sosigs, props.
+  - Light layers are off and not shipped, so the sun cannot be kept for dynamic objects only.
+- **Custom lightmap.** `_USECUSTOMLIGHTMAP` (`_CustomLightmap` on UV1 x `_CustomLightmapColor`) ships, with
+  `_BASEALPHAMODE_PBRMAP _NORMALMAP`, on the Hub's and loot containers' materials. What the graph does with it
+  (indirect only, albedo multiply, or emission) could not be read: the programs are in the compressed blob. It has no
+  `_ALPHATEST_ON` combination, so the ground's alpha-tested blend layers could not use it anyway.
+
+Options considered for shadows, ranked:
+
+| Rank | Option | Possible? | Why |
+| --- | --- | --- | --- |
+| 1 | Real-time sun shadows, mod shader bundle: casters drawn by the plugin into its own cascaded shadow map with `Hidden/Friendly45/ShadowCaster`, then a screen-space resolve after the opaques with `Hidden/Friendly45/ShadowResolve` | yes, with the editor | This is the only way to get H3VR's real-time behavior: moving props, Sosigs, and the player's guns cast shadows. It also maps H3VR's settings exactly (map size, cascades, distance, splits, soft 3x3 PCF, bias 0.05/0.02, strength 1). Needs the camera depth texture (`UniversalAdditionalCameraData.requiresDepthTexture` in the level; `CopyDepth` ships). The resolve multiplies the opaque image by (A + S N.L vis)/(A + S N.L), so shadowed surfaces keep exactly their ambient term. It differs from H3VR in two ways: the sun's specular in shadow is scaled by the same factor rather than removed, and normals come from depth derivatives (edges of thin geometry may show a 1-pixel seam) |
+| 2 | URP's own main-light shadows switched on at runtime (asset fields by reflection) | no | No caster pass and no receiver variant ship. Enabling them would only spend GPU and set keywords with no matching variant |
+| 3 | Baked sun visibility for the static level (extractor: rasterize the level from the sun, a light-space depth map with leaf alpha), applied with Unity lightmaps or `_USECUSTOMLIGHTMAP` | no / unknown | Lightmaps cannot remove the realtime sun (see above). The custom lightmap's formula is unknown, and it has no alpha-test variant |
+| 4 | Baked sun visibility drawn as a second, multiply-blended layer (`Legacy Shaders/Particles/Multiply` from `footlong.base`) over the ground with planar UVs | possible, without the editor | Static shadows from static casters only, a second draw of 1.5 M triangles, and a factor texture added to the cache (re-extract). It does not follow H3VR's quality levels (no distance, cascades, or map size). Kept as the fallback if the bundle route is refused |
+| 5 | Blob shadows (`FX/MobileBlobShadow` ships) | possible | Not H3VR's look. Rejected |
+
+SSAO:
+- URP's SSAO shader is not in the build, and Footlong Standard has no SSAO keyword.
+- H3VR's effect is PPv2 MSVO (compute shaders plus a composite), applied "ambient only". In Forward, PPv2 runs it as
+  an after-opaque multiply.
+- The 1:1 route is the same shader bundle, holding PPv2's own MSVO shaders: `MultiScaleVODownsample1/2.compute`,
+  `MultiScaleVORender.compute`, `MultiScaleVOUpsample.compute`, and the composite. Take them from the
+  `com.unity.postprocessing` 2.x package (Unity Companion License).
+- They would be driven by a port of PPv2's `MultiScaleVO.cs` with H3VR's values: quality Medium, intensity 0.5,
+  thickness 2, noise filter 0, blur -4.6, upsample -12, color black. Composite: multiply after the opaques.
+
+Night spot light:
+- None of these mechanisms lights a surface with a local light. Additional lights are in Footlong Standard's variants
+  (`_CLUSTER_LIGHT_LOOP`), yet measured dead in 1.3.
+- A resolve-style pass could add a light, but the bundle's resolve pass is a multiply, and adding light needs albedo,
+  which is not available after the opaque pass.
+- So the moon approximation stays.
+
+### What the lead builds (the shader bundle), and what is still to write
+**Superseded by Revision 3.1** (own shader project, batch-mode build, own AO instead of PPv2's MSVO: Unity's MSVO source
+may not be shipped in the mod). `notes\shaders\` holds the 3.0 drafts, never built and no longer used: the shaders are
+in `shaders_project\Assets\Friendly45\Shaders`. Kept for the record:
+
+Sources:
+- `notes\shaders\F45ShadowCaster.shader`, `F45ShadowResolve.shader`, and `BuildF45Shaders.cs` (editor menu
+  Tools > Friendly 45 > Build shader bundle);
+- for SSAO, PPv2's MSVO shaders from the `com.unity.postprocessing` 2.x package.
+
+Steps:
+1. Open `port\unity_test_kit` in Unity 6000.3.3f1. It has RETUBED's URP; Vulkan must be in the Windows graphics APIs.
+2. Copy the two .shader files to `Assets/Friendly45Shaders`. For SSAO, copy PPv2's `MultiScaleVO*.compute` and the
+   MSVO composite shader there too.
+3. Copy `BuildF45Shaders.cs` to `Assets/Editor`, then run the menu item.
+4. Copy `Friendly45Bundle/friendly45_shaders.bundle` next to `Friendly45Range.dll`.
+   - With the bundle present, the page enables the two rows.
+   - The bundle holds no H3VR content.
+
+**Not yet written (plugin side):** the runtime passes that use the bundle. This work should start once the lead agrees
+to the bundle route. The design:
+- Load the bundle when the level is built; release it on exit.
+- Draw the cascaded shadow map: an atlas of `MapSize`, cascades and splits as in the table, a stable-fit orthographic
+  sphere per cascade. Casters are every renderer of the level, its props, the Vendo, and the game's items and Sosigs
+  (`CommandBuffer.DrawRenderer` with the caster material; per-renderer `_BaseMap`/`_Cutoff` for cut-out materials).
+- Run the resolve pass and the MSVO passes from `RenderPipelineManager.beginCameraRendering` with
+  `ScriptableRenderer.EnqueuePass` (RenderGraph `RecordRenderGraph`), at `AfterRenderingOpaques`.
+- Set `requiresDepthTexture` on the head camera while the level is up.
+- Self-test: shadows off/Ultra picture pair, and a reading in a tree's shadow against one in the open; AO off/on pair.
+
+### Lighting values compared with H3VR (not changed in 3.0)
+- **What already matches.** The sun, the day trilight, both skies, the reflections, and the night ambient are H3VR's
+  own values (Revisions 1.0-1.3).
+- **What differs.** H3VR's camera grading is not reproduced: ACES with +1 EV post-exposure, contrast -15, saturation
+  +3, temperature 9.5, and bloom (intensity 1, threshold 1). H3VR2 applies its own game-wide grading instead (GT
+  tonemapper: linear start 0.22, black tightness 1.33), so H3VR's thumbnails look brighter and warmer.
+- **The next lever, not built.** A global URP Volume in the level at a priority above the game's, with H3VR's
+  ColorAdjustments, WhiteBalance, Tonemapping ACES, and Bloom values.
+  - Unverified: whether the ACES LUT-builder keyword ships. `LutBuilderHdr` is in the build; its variants were not
+    listed.
+  - Unverified: whether RETUBED's on-tile post honors volume overrides.
+  - Checking both needs a run.
+
+### Self-test (`src\AutotestSettings.cs`, stage "settings and fog checks", 120 s)
+- "fog equals H3VR's", plus the picture `far_hills`.
+- "settings carry H3VR's option names and order" (with the defaults).
+- "Friendly 45 page after the Recomp pages, with its three rows". This runs when a Configure app has already been
+  opened: ConfiguR builds its pages on first open. Otherwise it is logged and the rows' setters are used.
+- "settings change through the page, apply in the level, and persist". It sets Ultra, Half Res, and On through the
+  rows' widgets, reloads the config from disk, and requires that the level's textures now skip one mip (a 256+
+  texture's width halves).
+- "the game's own graphics state untouched in the level". It compares QualitySettings (mip limit, shadows, distance,
+  cascades), the URP asset (main-light shadows, distance, cascades), and the renderer feature count.
+- "settings put back".
+- After the return to the Hub: "the game's quality and URP settings as before the level".
+- Shadows and SSAO pictures and measurements wait for the bundle.
+
+**Only the headset can confirm:** the page's look and touch (step rows, dimmed rows), and the texture-quality change
+inside the level (about a second of re-uploading, no stall).
+
+## Revision 3.1 (plugin 3.1.0; extractor 2.8.0 and cache format 7 unchanged: no re-extract)
+
+Goal (the user's decisions): real-time sun shadows and SSAO through the mod's own shader bundle, matching H3VR's values;
+a new "Post Processing" row (H3VR2 or H3VR, default H3VR) that gives the two levels H3VR's color grading and bloom.
+
+Status (first hand-over):
+- Written and compiled: the shader project and its batch-mode build method, the runtime passes for shadows and AO
+  (`src\Shading.cs`), the post-processing volume (`src\PostFx.cs`), the fourth row, the config, and the self-test stage
+  (`src\AutotestShading.cs`). Plugin: 0 errors, 0 warnings. The editor script compiles offline against Unity's own
+  editor assemblies (Bee response file of `unity\PortRun`, scratch output only).
+- Not yet run: the bundle has never been built (the lead's step), so nothing of the shaders is verified on a GPU.
+  Post-processing needs no bundle and runs as soon as the plugin is installed.
+
+### The shader bundle (`shaders_project\`)
+- Plain files: `Packages\manifest.json` (URP and core 17.3.0, the versions the game's player is built with; both are
+  built into the 6000.3.3f1 editor, so nothing is downloaded), `ProjectSettings\ProjectVersion.txt` (6000.3.3f1), and
+  `Assets\`. Unity creates every other project file on first open. No URP asset is assigned: the shaders only include
+  URP's shader library, which needs none.
+- Shaders (`Assets\Friendly45\Shaders`), all written for this mod:
+  - `F45ShadowCaster.shader` (`Hidden/Friendly45/ShadowCaster`): the caster, used as an override shader.
+  - `F45Resolve.shader` (`Hidden/Friendly45/Resolve`): shadows and AO onto the lit image. Keywords
+    (`multi_compile_local`, so every combination is always in the bundle): `F45_CASCADES2`/`F45_CASCADES4`,
+    `F45_NOSHADOWS` (AO only), `F45_AO`.
+  - `F45AmbientOcclusion.shader` (`Hidden/Friendly45/AmbientOcclusion`): AO compute and blur passes.
+  - `F45Common.hlsl`: position reconstruction shared by the full-screen shaders.
+  - URP files relied on at build time only (by `#include`; only compiled code lands in the bundle):
+    `Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl` (and what it includes from core: the
+    platform macros, `TransformObjectToWorld`, `LOAD_TEXTURE2D`, `SAMPLE_TEXTURE2D_SHADOW`).
+- No compute shaders: everything is fragment work, so Vulkan compute-kernel support does not matter.
+- Build: `Assets\Editor\F45BundleBuilder.cs`, method `Friendly45.EditorTools.F45BundleBuilder.Build`. It sets
+  StandaloneWindows64 with Vulkan first and Direct3D 11 second, linear color space; compiles every pass of every shader
+  for Vulkan and D3D11 with every keyword set the plugin uses (`ShaderData.Pass.CompileVariant`), collecting every
+  message (`ShaderUtil.GetShaderMessages` plus each variant's own); builds the AssetBundle (chunk compression, strict
+  mode); copies it to `build\friendly45_shaders.bundle`; writes `build\friendly45_shaders_report.txt` (shaders,
+  passes, keywords, messages per shader and variant, size, SHA-256, Unity hash, and the bundle's contents as loaded);
+  and exits 1 on any compile error.
+- Command (the lead runs it; Unity must not be open on that project):
+
+      "C:\Program Files\Unity 6000.3.3f1\Editor\Unity.exe" -batchmode -nographics -quit -buildTarget Win64
+          -projectPath "<MOD>\shaders_project" -executeMethod Friendly45.EditorTools.F45BundleBuilder.Build
+          -logFile "<MOD>\shaders_project\BundleBuild\unity_build.log"
+
+- The plugin loads the bundle once per session (`F45Shading.Load`) and logs one line, `shader bundle: ...`: absent,
+  did not load (other Unity version or damaged), a shader missing, a shader with `isSupported` false, no shadow-map
+  format, or a graphics API other than Vulkan/D3D11. Shadow Quality is usable only when the caster and resolve
+  shaders are supported, Ambient Occlusion only when the resolve and AO shaders are; otherwise the row stays dimmed
+  and nothing is drawn (today's behavior).
+
+### Why RenderGraph, and how the pass gets in
+- The game's URP global settings have RenderGraph compatibility mode off (`m_EnableRenderCompatibilityMode: 0` in
+  the RETUBED project's `UniversalRenderPipelineGlobalSettings.asset`; in 6000.3 compatibility mode is gone unless a
+  scripting define brings it back). So the pass implements `RecordRenderGraph`; `Execute` is never called.
+- It is added per camera from `RenderPipelineManager.beginCameraRendering` with `ScriptableRenderer.EnqueuePass`, not
+  as a renderer feature: no asset or renderer data is touched, and removing the callback removes it. URP calls
+  `beginCameraRendering` once per XR pass, so in multi-pass stereo each eye records its own pass.
+- Cameras: base cameras of type Game or VR, perspective, whose culling mask includes the level's layer 3. That is the
+  headset camera, RETUBED's desktop spectator, scope cameras, and the self-test's picture camera; UI and overlay
+  cameras are left alone.
+
+### Shadows: casting
+- The cascade fit follows Unity 5.6's "stable fit": per cascade the smallest sphere around the view-frustum slice
+  (the camera's widest extent, both eyes when stereo), its center snapped to whole shadow-map texels in light space,
+  so the shadows do not shimmer when the head moves or turns. Splits are H3VR's (GM.RefreshQuality): 4 cascades at
+  0.0159 / 0.173 / 0.42 of the distance (320 m: 5.1, 55.4, 134.4, 320 m), 2 cascades at 0.1 (160 m: 16, 160 m), 1
+  cascade to 80 m.
+- Map sizes: Unity 5.x sizes a directional light's map from the screen (next power of two of about twice the larger
+  side for "High") and caps it per quality level (Low 512, Medium 1024, High 2048, Very High 4096). At any VR eye
+  resolution the cap applies, so H3VR's "High" is 2048 and "Medium" 1024. The atlas is laid out as URP does: one
+  cascade uses the whole map, two use two 1024 tiles side by side (2048 x 1024), four use four 1024 tiles (2048 x
+  2048). Each tile keeps a two-texel margin so the soft filter never reads a neighbor.
+- Casters: per cascade, `ScriptableRenderContext.Cull` with the camera's own culling parameters, but the five planes
+  of the cascade's light-space box (left, right, bottom, top, far; open toward the sun, so casters above the box are
+  kept) and no occlusion culling. LOD selection stays the camera's. Culling mask: the camera's, without the UI layer.
+  The renderer list draws every opaque renderer (queues 0-2500) with a `DepthOnly` pass (all of the game's opaque
+  shaders and the mod's materials have one) with `DrawingSettings.overrideShader` = the caster: Unity keeps each
+  renderer's own material properties, so cut-out leaves and the ground's alpha-tested layers clip with their own
+  `_BaseMap`, `_BaseColor.a`, and `_Cutoff` (only where `_AlphaClip` is 1, as Footlong Standard sets it). Skinned meshes
+  (Sosigs, hands), props, items, held guns, and the Vendo cast like the level. The caster ignores each renderer's
+  "cast shadows" flag on purpose: the game sets it off everywhere (it never had shadows).
+- Casters in front of a cascade's near plane are flattened onto it in the vertex shader, so the box needs no extra
+  depth toward the sun.
+- Bias: Unity 5.6's built-in pipeline scales a light's bias values by the cascade's texel size inside the engine
+  (closed source, not readable). The mod applies the same kind of bias in world units per cascade: the caster moves
+  away from the sun by `ShadowDepthBiasTexels` (2.5) texels and inward along its normal by `ShadowNormalBiasTexels`
+  (1.5) texels times the sine of the normal-to-sun angle (the form of Unity's own normal bias). These defaults are the
+  "acne-free with a 5-texel filter" equivalent of H3VR's 0.05 / 0.02 (URP's own defaults with soft shadows come to
+  2.5 / 2.5); the self-test checks open sunlit ground for acne, and both are in the config's Debug section. World
+  sizes at High: cascade texel about 5 cm (0-16 m), so the depth bias is about 13 cm there; at Ultra about 1.7 cm in
+  the first 5 m.
+- Soft shadows: 9 bilinear depth-compare taps one texel apart, weights 1-2-1 per axis: a filter about five texels wide
+  with a tent-like falloff, comparable to Unity 5.6's soft shadows (a 5 x 5 tent PCF on desktop). Strength 1 (H3VR's
+  sun). Shadows fade out from 0.9 to 1.0 of the shadow distance, as Unity's built-in shadows do.
+- The map is drawn once per frame, by the first camera; the second eye and any camera within 25 cm and 6 degrees of
+  it in the same frame reuse it. A camera elsewhere (the self-test's picture camera) gets its own fit.
+
+### Shadows: receiving (the resolve)
+- After the opaques and the sky (`AfterRenderingSkybox`; URP copies the depth texture right before, because the pass
+  asks for depth with `ConfigureInput(Depth)`), one full-screen triangle multiplies the color target (`Blend DstColor
+  Zero`) by
+      f = (A * ao + S * vis) / (A + S),   per channel, A = ambient(n), S = sunColor x saturate(n . l)
+  A is the level's ambient along the normal: Unity's own evaluation of `RenderSettings.ambientProbe` (the same SH the
+  mod writes into the light probes), fitted by least squares into the 9 terms of a quadratic polynomial of the normal,
+  which is exact for an L2 probe and needs no SH convention. S is the light's linear color x intensity, as URP
+  computes it.
+- Exactness and error: a Lambert surface lit as albedo x (A + S) becomes albedo x (A x ao + S x vis): a shadowed
+  surface keeps exactly its ambient. The error elsewhere:
+  - sun specular in shadow is scaled by f instead of removed (an overestimate of `spec x f`; f is about 0.2 for the
+    day ground, so 20 % of a highlight stays);
+  - environment reflections in shadow are scaled by f instead of kept (shiny metal in shadow is too dark by
+    `refl x (1 - f)`);
+  - normal-mapped detail: f uses the depth-buffer normal, so in shadow the sun's normal-map shading is not fully
+    removed (relative error `S (n_map - n_geo) . l / (A + S n_geo . l)`, small for H3VR's flat ground maps);
+  - material occlusion (`_PbrMap` G) also scales the ambient term, which the formula does not know: shadowed areas
+    with strong material AO come out slightly brighter than true;
+  - emissive surfaces in shadow are darkened (should not be; the clay thrower's lights only);
+  - fog: where the fog hides a surface the factor is faded to 1 (`exp(-(density x distance)^2)`, H3VR's exp2 fog;
+    0.99 at 320 m, so it never matters in the day level).
+- Normals come from the depth buffer: per axis the neighbor whose depth is closer to the center pixel's is used, so
+  object edges do not bend them; a one-pixel seam can remain on very thin geometry.
+- Positions: the plugin passes, per eye, world-space ray vectors built from that eye's own view and projection
+  matrices (`UniversalCameraData.GetViewMatrix/GetProjectionMatrix`) and the near/far terms for linear depth; the
+  shader works in the target's pixel grid (`SV_POSITION` and `LOAD`). No URP camera globals are used, so the pass
+  does not depend on what is bound at that point of the frame. Image orientation: the depth and color targets are
+  stored bottom-up when they are render textures (Unity flips the projection), top-down when the pass draws straight
+  into a back buffer on Vulkan or D3D: the plugin passes the sign (`resourceData.isActiveTargetBackBuffer`).
+- MSAA (the game's 2x): the depth texture is URP's resolved copy (CopyDepth ships its `_DEPTH_MSAA_2` variants); the
+  multiply is drawn into the MSAA color target, all samples alike. Render scale: sizes come from the camera's target
+  descriptor, which carries it. Stereo: multi-pass works per eye (above); single-pass instanced is detected
+  (`XRSettings.stereoRenderingMode`) and logged as unsupported, and nothing is drawn then (the headset uses
+  multi-pass per the player logs).
+- Transparent objects and particles neither receive the shadow nor are darkened by AO: they are drawn after the pass
+  (the same as H3VR's own screen-space shadow collector did not apply to transparents).
+
+### Night
+H3VR's night casts shadows only from its small spot light, which lights nothing here (Revision 1.3); the moon is the
+mod's approximation. A moon shadow would be a look H3VR never had, so it is off: `Lighting.NightMoonShadows` (default
+false) lets the moon cast with the Shadow Quality values. Ambient occlusion works at night when it is on.
+
+### Ambient occlusion (own, in the spirit of H3VR's MSVO)
+- Not ported: PPv2's MSVO compute shaders are Unity Companion License code; the mod ships only its own.
+- Method: volumetric obscurance. Around each visible point a sphere of radius R is tested against the depth buffer,
+  read as a solid of thickness T behind each visible surface; the occupied fraction O of the sphere's volume is 1/2 on
+  open flat ground, so visibility = saturate(2 - 2 O): 1 in the open, 1/2 in a right-angled crevice. No normals are
+  needed (a plane halves any sphere centered on it), so flat ground never darkens.
+- H3VR's values mapped: two scales combined as a product (MSVO combines its levels multiplicatively), R = 0.25 m
+  (H3VR's radius) and 1 m; 8 samples each (H3VR's quality Medium); T = thickness x R (H3VR's thickness modifier 2);
+  factor 1 - intensity x (1 - visibility) with H3VR's intensity 0.5; color black. "Ambient only": since round 2 the
+  factor multiplies the whole opaque color, because PPv2 honors "ambient only" only in deferred rendering and H3VR
+  renders forward (see "Round 2"). H3VR's noise filter, blur, and upsample tolerances belong to MSVO's own pipeline and
+  have no counterpart; the blur here is depth-aware with a fixed tolerance.
+- Cost: half resolution (RG16F: visibility and eye depth), two blur passes, and a depth-aware upsample in the resolve.
+- Differs from H3VR: MSVO's radius grows with distance in screen space (its levels are 1/2 to 1/16 resolution); this
+  one is in world space (radii capped at 8 % of the image height), so distant hills get less large-scale darkening.
+
+### Post-processing (`src\PostFx.cs`; no bundle)
+How H3VR2 does it on PC: URP's standard post path on the headset camera (renderPostProcessing on, volume mask layer
+30), LDR color grading (the asset's grading mode), and the game's Gran Turismo tonemapper from URP's default volume
+profile (mode GT, a modified URP). RETUBED's spectator copies the head camera's post and mask (plus its own
+spectator-only layer). The player ships `UberPost` with `_TONEMAP_ACES`, `_TONEMAP_GT`, `_TONEMAP_NEUTRAL`,
+`_BLOOM_LQ`, and `_BLOOM_HQ` in every combination (read from `globalgamemanagers.assets`), plus `LutBuilderLdr` and
+the `Bloom` passes, so H3VR's grading needs no shader of the mod's own. Footlong Standard has no tonemapping keyword
+(none in the material keyword scans `notes\analysis\h2_material_keywords.json` and `h2_fs_keywords.log`), and the
+GT tonemapper is the post pass's (`_TONEMAP_GT`), so overriding the volume's mode replaces it rather than stacking.
+In LDR grading URP tonemaps in the uber pass and grades in the LDR LUT after it.
+
+"H3VR" = one global Volume on the camera's volume layer, priority 9 (above the default profile; below the game's
+pause-menu desaturation at 10 and its view fade at 100, so both keep working), destroyed on leaving the level. It
+overrides only what H3VR's profiles set. H3VR's full profile values, read from the install (scenepp.py, ppread.py):
+
+| H3VR (PPv2 2.x) | Value | URP override | Mapping |
+| --- | --- | --- | --- |
+| ColorGrading mode | High Definition Range | (the asset's LDR grading) | see "order" below |
+| tonemapper | ACES (toe/shoulder curve unused) | Tonemapping.mode ACES | same ACES RRT + ODT reference fit in both; replaces GT, so never two tonemappers |
+| postExposure | 1.0 EV | ColorAdjustments.postExposure 1 | identical: x 2^EV before tonemapping |
+| contrast | -15 | ColorAdjustments.contrast -15 | same scale (-100..100, factor 1 + c / 100 around ACEScc mid gray) |
+| saturation | 3 | ColorAdjustments.saturation 3 | same scale (factor 1 + s / 100) |
+| temperature, tint | 9.5, 0 | WhiteBalance 9.5, 0 | same scale and LMS formula |
+| hueShift, brightness, colorFilter | 0, 0, white | not overridden | the defaults |
+| channel mixer | identity (R row not overridden) | not overridden | identity |
+| lift / gamma / gain | defaults, not overridden | not overridden | neutral |
+| master / R / G / B curves | identity (two keys 0,0 -> 1,1) | not overridden | identity |
+| hue-vs-hue/sat, sat-vs-sat, lum-vs-sat | not overridden, empty | not overridden | neutral |
+| external / log / LDR LUT | none | not overridden | none |
+| Bloom intensity | 1 | Bloom.intensity = levels x (2^(1/10) - 1) | PPv2 adds (2^(i/10) - 1) x the sum of all its levels; URP adds intensity x a weighted mean of its levels, so equal energy for a large bright area needs the level count as factor (6 levels at a 2,000-pixel eye: 0.43) |
+| threshold | 1 | Bloom.threshold 1 | both treat it as a gamma-space value turned linear (1 -> 1) |
+| soft knee | 0.5 | (URP's knee is fixed at 0.5 x threshold) | identical |
+| diffusion | 7 | Bloom.maxIterations = floor(log2(max eye side / 2) + 7 - 10); scatter 0.83 | PPv2 picks its level count from diffusion; URP's weights (1 - s), s (1 - s), ... with s = lerp(0.05, 0.95, 0.83) = 0.80 spread over all levels |
+| anamorphic ratio | 0 | none | URP bloom is round |
+| color | white | Bloom.tint white | same |
+| mobile optimized | true | highQualityFiltering false (`_BLOOM_LQ`) | the fast filter |
+| dirt texture, intensity | none, 0 | dirtIntensity 0 | none |
+| AmbientOcclusion | MSVO, Medium, 0.5, radius 0.25, thickness 2, ambient only, black, noise 0, blur -4.6, upsample -12 | (the bundle's AO) | above |
+
+Order, and what the result is relative to H3VR's image: PPv2 in HDR mode applies white balance, contrast, and
+saturation to the scene values before the ACES tonemapper; URP in the game's LDR mode applies them after it, to the
+display values. Exposure, ACES, bloom (added before exposure in both), and the bloom threshold are in the same place,
+so the brightness and contrast curve match; the three small grading values act after the curve instead of before. The
+size of that difference has not been measured yet (next round: an offline simulation of both pipelines over the
+level's color range, and fitted URP values if the difference is visible). "H3VR2" = no volume: today's picture.
+
+### Settings (`src\Graphics.cs`)
+- New row "Post Processing" (a toggle labeled H3VR2 / H3VR, default H3VR, after Ambient Occlusion), config
+  `Friendly 45 Settings / PostProcessing` (H3VR2 or H3VR). Applies at once in the level and only there.
+- Shadow Quality and Ambient Occlusion are usable when the bundle is loaded and its shaders are supported (each on its
+  own), dimmed otherwise.
+- New config: `Lighting / NightMoonShadows` (false), `Debug / ShadowDepthBiasTexels` (2.5), `Debug /
+  ShadowNormalBiasTexels` (1.5).
+- Restore on leaving (`LevelBuilder.ReleaseGraphics`, on BeforeSceneExit and on the builder's destruction): the camera
+  callback removed, the shadow map released, the materials destroyed, the volume and its profile destroyed. The game's
+  URP asset, renderer data, cameras, and QualitySettings are never written.
+
+### Self-test (stage "shadows, AO, and post-processing", 300 s, after the settings checks)
+- Post Processing: pictures `post_h3vr2` and `post_h3vr` from the firing point; check that the volume exists only in
+  H3VR mode and the pictures differ; the camera's volume stack is logged (tonemapper, exposure, contrast, saturation,
+  temperature, bloom values); mean brightness, saturation, and white point (99th percentile) of both pictures are
+  logged against the same statistics of `cache\thumb_day.png` / `thumb_night.png` (a sanity measure, not judged).
+- "shader bundle loaded and its shaders supported".
+- Frame time per setting (Low, Medium, High, Ultra, High + AO, Low + AO; 2 s each after 30 frames).
+- Shadows (day; at night only with NightMoonShadows): a ground point whose sun ray hits a level object within 12 m
+  (a target frame or prop; and separately a tree), and an open point 0.8-2.5 m from it with a clear sun ray. Pictures
+  `shadow_<frames|trees>_<low|high|ultra>` with readings at both points. Pass: shadow/open at High and Ultra under 0.8
+  x its value at Off; open ground at High within 0.93-1.07 of Off (no acne). Expected: about 0.4-0.6 at High (the
+  ground keeps its ambient, a fifth of its sunlit value in linear terms, about half after the tonemapper and sRGB).
+- Stereo sanity: the frames pair from two eye positions 64 mm apart (`shadow_frames_eyeL/R`); the shadow must stay on
+  the same world point in both.
+- Moving shadow: a 1 m test cube with a level material, 1.6 m up along the sun ray over open ground, then moved 3 m:
+  the darker of the two ground spots must follow it (`moving_shadow_1/2`).
+- AO: the same cube resting on open ground, shadows off: the ground 4 cm from its face must darken (On/Off under 0.97)
+  and open ground 2.5 m away must not (0.97-1.03) (`ao_off`, `ao_on`).
+- "shading drew without errors" (counters and the last error), "no shader, RenderGraph, render-pass, or null-reference
+  errors while drawing" (log lines of this stage), "graphics settings put back".
+- After the return to the Hub: "Friendly 45 shadows, AO, and post-processing gone in the Hub", next to the existing
+  "the game's quality and URP settings as before the level".
+
+### Performance (estimate; the self-test measures the desktop frame time)
+Per frame at High: 2 culls (CPU, about 0.1-0.3 ms) and two 1024 cascades of the culled level (about 0.2-0.4 ms GPU);
+per eye a depth copy (0.1 ms) and the resolve (5 depth loads and 9 shadow taps per pixel, about 0.3-0.5 ms at a
+2,000 x 2,200 eye). Ultra: four cascades (about +0.3 ms). AO: about 0.4-0.8 ms per eye at half resolution. No
+per-frame managed allocations (static lambdas, preallocated arrays and property blocks).
+
+### Only the headset can confirm
+Multi-pass per-eye correctness in the real XR targets (the desktop pictures cover two eye positions, not the XR
+render path), the shadow's stability when the head moves (texel snapping), the cost on the player's GPU at the eye
+resolution, and the page's new row.
+
+### Round 2 (after the first build and self-test runs; plugin still 3.1.0)
+Round 1 results: the bundle built with 0 errors; in the game the caster was "not supported", AO had almost no visible
+effect (day 0.990 at the crevice and on open ground alike, night 1.000), and Post Processing H3VR looked washed out
+(day saturation 0.289 -> 0.224, night mean 8.1 -> 19.8 and saturation 0.540 -> 0.214). Post Processing passed its own
+check; everything was removed in the Hub; no errors in the logs.
+
+**Caster: stripped at build time.** The build log shows "After scriptable stripping: 0" for the caster's pass on both
+APIs (the resolve and AO kept all 12 and 1). The cause: the pass had a custom `LightMode` tag, which makes it an "SRP
+pass"; with no pipeline asset in the build project, Shader Graph's built-in-pipeline stripper
+(`com.unity.shadergraph/Editor/Generation/Targets/BuiltIn/Editor/ShaderPreprocessor.cs`, `StripUnusedPass`) removes
+every variant of SRP passes, for every shader. The bundle then held a caster with no programs (Unity reported the
+error shader's 3 passes for it). Fix: no `LightMode` tag (the plugin picks the pass by index). The builder now has an
+`IPreprocessShaders` watcher with the last callback order that counts the variants each of the mod's passes keeps
+after every stripper; the report lists them ("variants kept in the bundle"), and a pass with fewer than its keyword
+sets x 2 APIs fails the build (exit 1, bundle not copied).
+
+**AO: applied to the ambient term only, which is about a quarter of a sunlit pixel.** The difference image of
+`ao_off`/`ao_on` shows the effect working (halos at the box's base, under the table, around the log), but scaled by
+A / (A + S), about 0.23 in the sun. H3VR renders forward, and PPv2 honors "ambient only" only in deferred rendering
+with HDR; in forward it composites MSVO after the opaques as a multiply on the whole color. So since round 2 the
+resolve computes `f = ao x (A + S x vis) / (A + S)`. The self-test check now reads five points along the box's base
+and six open points 2.5-3.5 m away and judges the medians (crevice under 0.95, open ground 0.97-1.03): round 1's single
+open point sat next to a plant.
+
+**Post-processing: measured offline** (`postsim.py`, `exactsim.py` in the session scratchpad `f45j`, analysis only).
+The H3VR2 picture is turned back into scene values by inverting sRGB and the game's GT curve (its exact parameters
+from the URP patch), then pushed through models of both paths (ACES by Hill's RRT + ODT fit):
+- The model of URP's path without bloom reproduces the real round-1 H3VR picture within 2.6/255 (day): bloom is not
+  what washes it out.
+- Day: ACES with +1 EV is itself brighter and less saturated than H3VR2's GT on this scene (mean 128 -> about 142-147,
+  saturation 0.29 -> 0.23 in either order). That is H3VR's grading, not an error; H3VR's thumbnail is more saturated
+  because of what it shows (warm sunlit ground in shadow-rich light, another view).
+- Night: URP's LDR contrast (-15, in LogC after the tonemapper) is affine in LogC's toe, so it lifts black to about
+  24/255 and drains the color: modeled saturation 0.10 against 0.48 in H3VR's order. This is the night wash-out.
+- Taking H3VR's values literally in URP gives a mean error of 21/255 against H3VR's order; values fitted over both
+  levels (contrast -2.5, saturation 0, exposure 0.85 EV) still leave 3/255.
+- Plain answer for round 1: H3VR mode was not closer to H3VR's thumbnails than H3VR2 mode (day mean -10 vs +10/255,
+  saturation -0.02 vs -0.08; night much too bright and gray), and the LDR order caused the night part of it.
+
+**Post-processing: the fix ("exact" mode).** A new bundle shader `Hidden/Friendly45/Grade` runs right before URP's
+post-processing (`BeforeRenderingPostProcessing`, blit into a new texture that becomes the camera color) and applies
+H3VR's grading as PPv2's HDR mode does: saturation (1.03) and contrast (0.85) in ACEScc around ACEScc mid gray with AP1
+luminance weights, then white balance in ACEScg, using the game's own `ColorUtils.ColorBalanceToLMSCoeffs(9.5, 0)` and
+the CAT02 LMS matrix of Rec.709. The color-space matrices are computed in the plugin from the primaries and whites
+(Rec.709/D65, AP1/ACES white, Bradford adaptation; they reproduce the standard sRGB -> ACEScg matrix to 4 decimals).
+URP's volume then sets only ACES, the exposure, and bloom. Contrast in log space turns an exposure e into e^k, so URP's
+exposure is 0.85 x 1 EV; the result equals H3VR's order exactly (checked numerically: 3e-14). Bloom: URP now sees the
+graded values, so its threshold becomes 0.18 x (1 / 0.18)^0.85 = 0.77 (linear); bloom was measured negligible here.
+Uncertain: whether PPv2 applies its white balance in ACEScg (assumed) or before converting to ACES; at +9.5 the two
+differ by under 1/255.
+Without the grading shader (no bundle) "H3VR" falls back to the fitted URP values above (WhiteBalance +9.5 kept).
+Night: the night's ambient (x3) and moon were tuned to H3VR's night pictures through H3VR2's GT curve; H3VR's curve
+shows the same dark scene values about 1.35 x brighter (0.74 x the scene value for the same display level), so at night
+the exposure is lowered by 0.43 EV in H3VR mode to keep that tuning. The day uses H3VR's own sun and ambient and is not
+changed. Predicted for the self-test's view: day mean 142/255, saturation 0.227; night mean 8.0/255, saturation 0.475
+(H3VR2 mode: 128 / 0.288 and 8.6 / 0.496).
+New check: "Post Processing H3VR keeps H3VR's black level and color (grading in H3VR's order)": the H3VR picture's 1st
+percentile at most 6/255 above H3VR2's and its saturation at least 0.7 x H3VR2's (round 1 would fail it at night).
+
+**Round 3 (after round 2's runs: shadows, AO, and the grading pass all load and draw on Vulkan).**
+- Build watcher: Unity processes the fragment stage only for D3D11 (Vulkan links both stages into one program), so the
+  watcher now expects vertex >= keyword sets x 2 APIs and fragment >= keyword sets. Round 2's "FAILED, 5 errors" was
+  this false alarm; nothing had been stripped.
+- Bright squiggles inside shadows (grass and gravel): pixels with a High/Off ratio of exactly 1.00, alternating pixel
+  by pixel along the edges of the ground's alpha-tested layers. Those layers lie 1.5 mm apart and their dithered
+  alpha-to-coverage edges leave 1-pixel slivers; the 1-pixel depth normal of a sliver tilts far enough to face away
+  from the sun, and then the resolve treated the pixel as a back face (f = 1, full sun). Fix (`F45Normal`): per axis,
+  where the surface is continuous 2 pixels each way (second differences under 2 % of the depth + 5 mm), the central
+  difference of the samples 2 pixels away, which leaves out the center pixel; real object edges still use the closer
+  1-pixel neighbor. The concrete pad had no squiggles: it has no layers.
+- Bright 1-pixel outlines on leaves in shadow: URP's MSAA depth copy keeps the farthest sample of each pixel
+  (`CopyDepthPass.hlsl`, reversed Z: `min`), while the color holds the mean of its samples. At a silhouette the depth is
+  the background's, so a sunlit background left the leaf's half of the pixel at full sun. Fix: with an MSAA target
+  (`_F45Fog.y` = sample count), a pixel whose nearest 4-neighbor is more than 3 % nearer (or which is the sky next to
+  geometry) takes the mean of its own factor and that neighbor's.
+- Self-test sampling: most of the ground near the range lies under tree canopies, which have no colliders, so the
+  "open" points and the moving cube's first spot were in shadow. A point now counts as sunlit only when its sun ray
+  is clear of colliders and passes no tree's canopy (a cylinder 4.5 m around each trunk collider, 2-28 m above its
+  base); the frames' shadow point must not be under a canopy either; open points are searched up to 6 m away and the
+  camera backs off with the distance.
+- AO check: the effect works (round 2's darkest crevice points 0.846/0.847; night 0.633); points 1-3 read a plant
+  standing at the box's base (184/154/143, lit leaves). Judged now by the mean of the three darkest crevice points
+  (under 0.93) and the open-ground median (0.97-1.03). The strength is left at H3VR's intensity 0.5.
+- Post black point: round 2 measured 35 vs 25/255 (H3VR vs H3VR2, both pictures with shadows, same view). H3VR's
+  curve shows dark values brighter than GT (offline table, gray): H3VR2 level 25 maps to about 32, so the +10 is H3VR's
+  tone curve, not a lift (round 1's LDR lift was another +20). The check now carries the H3VR2 picture's black point
+  through that table (day, and night with -0.43 EV) and passes within 6/255.
+- "ground brightness even across the center/surround boundary" compares the ground's material across the boundary;
+  tree shadows fell on one side (east 0.54). Its two pictures are now taken with sun shadows off.
+- Night "can mist visible from 7 m" (12.8 -> 15.5): in a dark picture a visible cloud changes the reading by a
+  fraction of it; the check also passes with a change of at least 20 % of the reading and at least 2/255.
+
+**Round 4 (round 3: build clean, both artifacts gone; day checks still sampling the wrong places). No shader changed.**
+- Run time 143 s -> 334 s: round 3's canopy test (61 ray samples x 44 trees) ran for up to 80 ring candidates of every
+  grid point in a tree's shadow, about 160,000 tests. It is gone.
+- Sunlit ground is now read from the rendering itself: a probe is a near-vertical picture pair (shadows off, then High)
+  over the area, and a point is sunlit when High/Off is 0.95-1.05 there and 30 cm around it (and its sun ray is clear
+  of colliders). The shadow point stays geometric (its sun ray hits a frame or a trunk within 12 m), so the shadow the
+  check asserts is predicted independently of the rendering; the probe also confirms it (High/Off under 0.85) and up
+  to four candidates are tried. The moving cube's two spots and the AO box's spot, readings, and camera spot are chosen
+  the same way (up to six candidates each; at night, without sun shadows, the first candidate).
+- Two-eye check: asserts what it is about, that both eyes read the same shadow/open ratio (within 6 %).
+- AO, day vs night (round 3: day crevice 0.85-1.0, night 0.60): the box was misplaced by day. It stood under a pine
+  whose low boughs filled the foreground; crevice points 1-4 read needles (178/156/137/134/255, unchanged), and the
+  difference image still shows AO halos on the ground under the boughs. At night the box stood in the open with a clean
+  halo along its base and sides. The factor is the same; what differs in the readings is the sRGB encoding: a linear
+  factor of 0.6 reads as about 0.6 near black (sRGB's linear segment, the night's 15-25/255) and as about
+  0.6^(1/2.4) = 0.81 in the mid-tones (round 2's sunlit crevice: 0.846).
+- Mist (day check 43; history FAIL / PASS / FAIL): the cloud is plainly visible in round 3's day pictures. The difference
+  of `can_mist_far_before` and `can_mist_far_015` shows it as a 2,213-pixel blob just below the image center, brighter by
+  +67/255 on average (peak +177), at the can's own height; the fixed reading points were 0.15-0.5 m above the can and
+  read +1. It passed or failed with where the cloud happened to rise. The check now reads the pixels within 0.6 m of the
+  can that brighten by 16/255 or more (pass: at least 300 pixels and at least +16/255 on average; round 3: day 5,148
+  pixels at +65, night 2,154 at +126), and it runs a second time with a fourth can under the other post-processing mode
+  (pictures `*_h3vr2` or `*_h3vr`), so H3VR and H3VR2 can be compared directly.
+
+**Round 5 (round 4: shadow, two-eye, post, and mist checks pass day and night). Test code only; no shader changed.**
+- Watchdog at "returning to the Hub" (time scale 0, focused True): not the mod. `f45_day.log` shows two focus losses
+  during the shading stage (`[Pause] OnApplicationFocus(False)`, lines 1553 and 1635); the game's `Footlong.Pause`
+  pauses itself on focus loss (a count). The second focus loss was still pending when the test paused and pressed
+  Return To Hub (count 2 -> 1), and when focus came back the transition had `BlockPauseUnpause` set, so the unpause was
+  dropped ("Ignoring request to unpause game"): the game stayed paused at time scale 0 and the Hub load stalled. The mod
+  never touches `Pause` or the time scale; the same can happen in the unmodded game when focus returns during a level
+  change. The test now waits up to 30 s for focus and clears a leftover pause (`Pause.ForceUnpauseGame`) before leaving.
+- Moving cube and AO box (round 4: "no sunlit spots / no open ground"): each probe's whole area is searched now (5 m and
+  3 m around its center) instead of one fixed spot, and the probe centers start with the open points the frame and trunk
+  checks already proved sunlit, then the lane downrange of the spawn (6-24 m) and the clay-thrower pad, then open-ground
+  candidates; up to 8 probes each. The AO probe is taken from 13 m so the camera's spot is in it, and the box spot must
+  be clear of colliders (props, items).
+- Mist strength under H3VR vs H3VR2 (round 4 day: +53.1 vs +95.5/255 average): the two numbers come from two different
+  cans and clouds. Offline (`mistsim.py`), like for like: can 4's cloud (H3VR2) shown through H3VR's exact pipeline would
+  brighten by +101 instead of GT's +111 (0.91 x); can 3's cloud (H3VR) shown through GT would brighten by +52 instead of
+  +47. So H3VR's tone curve (ACES with its contrast -15) shows this bright cloud about 10 % less than GT does, which is
+  H3VR's own look; most of the difference is the clouds themselves (can 3's cloud brightened its spot 3.1 x in scene
+  terms over a brighter background, 87 vs 69/255; can 4's 12.5 x). No compensation of the mist material: it would make
+  the mist brighter than H3VR's pipeline shows it.
+
+**Day check 43** ("can mist visible from 7 m", 147.7 -> 149.1 against 8/255) failed in round 1's day run only. It
+measures the game's mist particles against the background, and round 1 measured it under the washed-out H3VR grading
+(now the default). To watch in round 2; if it still fails under exact grading, it is the brighter ACES picture, not a
+mist fault.
