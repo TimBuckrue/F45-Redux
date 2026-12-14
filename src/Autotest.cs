@@ -187,6 +187,9 @@ namespace Friendly45Range
             }
             var b = LevelBuilder.Current;
             var st = b.Stats;
+            // 3.8.3: the benchmark holds physics still from the moment the level is built, so the props and the items stay at
+            // the poses the level and the vault file give them (round 2's two loads differed where they had settled)
+            if (_bench) { benchPhysicsMode = Physics.simulationMode; Physics.simulationMode = SimulationMode.Script; }
             yield return new WaitForSecondsRealtime(3f);
             double levelUp = Time.realtimeSinceStartup - tl;
             Log($"level up {levelUp:F1} s after the transition began (build {st.BuildSeconds:F1} s, cache read {st.CacheReadSeconds:F1} s, {st.CacheBytes / 1048576} MB)");
@@ -1056,7 +1059,7 @@ namespace Friendly45Range
             // 3.1: this compares the ground's material on both sides of the boundary, so the sun shadows (trees fall on
             // one side) are switched off for these two pictures and put back after them
             string shadowBefore = F45Graphics.CfgShadow.Value;
-            if (shadowBefore != "Low") { F45Graphics.CfgShadow.Value = "Low"; yield return null; yield return null; }
+            if (shadowBefore != F45Graphics.ShadowOffName) { F45Graphics.CfgShadow.Value = F45Graphics.ShadowOffName; yield return null; yield return null; }
             foreach (var (name, from, to, ins, outs) in sides)
             {
                 readings = new List<(string, List<Vector3>)> { ("center side", ins), ("surround side", outs) };

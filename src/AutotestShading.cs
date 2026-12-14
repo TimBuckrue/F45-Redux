@@ -341,7 +341,7 @@ namespace Friendly45Range
         IEnumerator Probe(LevelBuilder b, string name, Vector3 center, string post, float height = 9f)
         {
             var from = center + new Vector3(0f, height, -height * 0.28f);
-            yield return StartCoroutine(SetGraphics("Low", false, post));
+            yield return StartCoroutine(SetGraphics(F45Graphics.ShadowOffName, false, post));
             yield return StartCoroutine(Picture(b, name + "_off", from, center, 70f));
             probeOff = lastPixels;
             yield return StartCoroutine(SetGraphics("High", false, post));
@@ -529,13 +529,13 @@ namespace Friendly45Range
 
                 // ---- frame time per setting
                 var times = new List<string>();
-                foreach (var (sh, ao) in new[] { ("Low", false), ("Medium", false), ("High", false), ("Ultra", false), ("High", true), ("Low", true) })
+                foreach (var (sh, ao) in new[] { (F45Graphics.ShadowOffName, false), ("Medium", false), ("High", false), ("Ultra", false), ("High", true), (F45Graphics.ShadowOffName, true) })
                 {
                     if (!F45Shading.AoAvailable && ao) continue;
                     yield return StartCoroutine(SetGraphics(sh, ao, p0, 30));
                     float sum = 0, mx = 0; int fr = 0; float until = Time.realtimeSinceStartup + 2f;
                     while (Time.realtimeSinceStartup < until) { yield return null; float dt = Time.unscaledDeltaTime; sum += dt; fr++; if (dt > mx) mx = dt; }
-                    times.Add($"{sh}{(ao ? " + AO" : "")} {sum / Math.Max(1, fr) * 1000f:F2} ms (worst {mx * 1000f:F1})");
+                    times.Add($"{(sh == F45Graphics.ShadowOffName ? "Off" : sh)}{(ao ? " + AO" : "")} {sum / Math.Max(1, fr) * 1000f:F2} ms (worst {mx * 1000f:F1})");
                 }
                 Check("frame time per setting", times.Count > 0, string.Join(", ", times) + $" (desktop window, no headset; {F45Pass.TargetInfo})");
 
@@ -571,19 +571,19 @@ namespace Friendly45Range
                         float sep = Vector3.Distance(p, q);
                         var camPos = mid + away * (3.5f + sep) + Vector3.up * (2.6f + 0.5f * sep);
                         var ratios = new Dictionary<string, (double s, double o)>();
-                        foreach (var level in new[] { "Low", "High", "Ultra" })
+                        foreach (var level in new[] { F45Graphics.ShadowOffName, "High", "Ultra" })
                         {
                             yield return StartCoroutine(SetGraphics(level, false, p0));
                             readings = new List<(string, List<Vector3>)> { ("shadow", new List<Vector3> { p }), ("open", new List<Vector3> { q }) };
-                            yield return StartCoroutine(Picture(b, $"shadow_{tag}_{level.ToLowerInvariant()}", camPos, mid, 55f));
+                            yield return StartCoroutine(Picture(b, $"shadow_{tag}_{(level == F45Graphics.ShadowOffName ? "low" : level.ToLowerInvariant())}", camPos, mid, 55f));
                             readings = null;
                             lastReadings.TryGetValue("shadow", out var rs); lastReadings.TryGetValue("open", out var ro);
                             ratios[level] = (rs, ro);
                         }
-                        double rOff = ratios["Low"].o > 0 ? ratios["Low"].s / ratios["Low"].o : -1;
+                        double rOff = ratios[F45Graphics.ShadowOffName].o > 0 ? ratios[F45Graphics.ShadowOffName].s / ratios[F45Graphics.ShadowOffName].o : -1;
                         double rHigh = ratios["High"].o > 0 ? ratios["High"].s / ratios["High"].o : -1;
                         double rUltra = ratios["Ultra"].o > 0 ? ratios["Ultra"].s / ratios["Ultra"].o : -1;
-                        double openHigh = ratios["Low"].o > 0 ? ratios["High"].o / ratios["Low"].o : -1;
+                        double openHigh = ratios[F45Graphics.ShadowOffName].o > 0 ? ratios["High"].o / ratios[F45Graphics.ShadowOffName].o : -1;
                         string detail = $"{what}: shadow point {p}, open point {q}; shadow/open Off {rOff:F3}, High {rHigh:F3}, Ultra {rUltra:F3} (pass: High and Ultra under 0.8 x Off); open ground High/Off {openHigh:F3} (pass 0.93-1.07: no acne in the sun)";
                         Check($"sun shadow of {(tag == "frames" ? "a target frame or prop" : "a tree trunk")} on the ground", rOff > 0 && rHigh > 0 && rHigh < 0.8 * rOff && rUltra > 0 && rUltra < 0.8 * rOff && openHigh > 0.93 && openHigh < 1.07, detail);
                         // as dark as H3VR's: in the user's H3VR screenshot a shadow on sunlit ground reads 0.29 of the sunlit
@@ -639,7 +639,7 @@ namespace Friendly45Range
                         var foliageViews = new List<(string, FoliageShadowResult)>();
                         foreach (var (vname, vf, vt) in views)
                         {
-                            yield return StartCoroutine(SetGraphics("Low", false, p0));
+                            yield return StartCoroutine(SetGraphics(F45Graphics.ShadowOffName, false, p0));
                             yield return StartCoroutine(Picture(b, vname + "_off", vf, vt, 60f));
                             var pOff = lastPixels;
                             yield return StartCoroutine(SetGraphics("High", false, p0));
@@ -677,7 +677,7 @@ namespace Friendly45Range
                                 if (m == null || r.forceRenderingOff || !m.IsKeywordEnabled("_ALPHATEST_ON") || m.name.Contains("_layer") || m.name.Contains("_mix")) continue;
                                 r.forceRenderingOff = true; hidden.Add(r);
                             }
-                            yield return StartCoroutine(SetGraphics("Low", false, p0));
+                            yield return StartCoroutine(SetGraphics(F45Graphics.ShadowOffName, false, p0));
                             try { yield return StartCoroutine(Picture(b, vname + "_nofoliage", vf, vt, 60f)); }
                             finally { foreach (var r in hidden) if (r != null) r.forceRenderingOff = false; }
                             var pNoFol = lastPixels;
@@ -783,9 +783,9 @@ namespace Friendly45Range
                 if (F45Shading.AoAvailable && night)
                 {
                     int ao0 = F45Shading.AoDraws;
-                    yield return StartCoroutine(SetGraphics("Low", true, p0, 8));
+                    yield return StartCoroutine(SetGraphics(F45Graphics.ShadowOffName, true, p0, 8));
                     int ao1 = F45Shading.AoDraws;
-                    yield return StartCoroutine(SetGraphics("Low", false, p0));
+                    yield return StartCoroutine(SetGraphics(F45Graphics.ShadowOffName, false, p0));
                     Check("ambient occlusion draws at night (its darkening is measured by day)", ao1 > ao0, $"AO passes drawn in 8 frames with it on: {ao1 - ao0}");
                 }
                 else if (F45Shading.AoAvailable)
@@ -850,7 +850,7 @@ namespace Friendly45Range
                         var vals = new Dictionary<bool, double[]>();
                         foreach (var ao in new[] { false, true })
                         {
-                            yield return StartCoroutine(SetGraphics("Low", ao, p0));
+                            yield return StartCoroutine(SetGraphics(F45Graphics.ShadowOffName, ao, p0));
                             readings = new List<(string, List<Vector3>)>();
                             for (int i = 0; i < crevices.Count; i++) readings.Add(($"crevice {i + 1}", new List<Vector3> { crevices[i] }));
                             for (int i = 0; i < opens.Count; i++) readings.Add(($"open {i + 1}", new List<Vector3> { opens[i] }));

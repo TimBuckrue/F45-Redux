@@ -62,8 +62,8 @@ namespace Friendly45Range
             // the settings: defaults as H3VR (High, Full Res, AO off by the user's wish)
             Log("settings: " + F45Graphics.LastApplied + "; page hook " + F45SettingsPage.HookState + "; shader bundle " + (F45Graphics.ShadersPresent ? "present" : "absent"));
             string s0 = F45Graphics.CfgShadow.Value, t0 = F45Graphics.CfgTexture.Value; bool a0 = F45Graphics.CfgAo.Value;
-            Check("settings carry H3VR's option names and order",
-                  F45Graphics.ShadowNames.SequenceEqual(new[] { "Ultra", "High", "Medium", "Low", "Potato", "Turbo Potato" }) &&
+            Check("settings carry H3VR's option names and order (3.8: Low and Potato, the same as Turbo Potato, removed)",
+                  F45Graphics.ShadowNames.SequenceEqual(new[] { "Ultra", "High", "Medium", "Turbo Potato" }) &&
                   F45Graphics.TextureNames.SequenceEqual(new[] { "Full Res", "Half Res", "Quarter Res", "Eighth Res" }) && F45Graphics.AoNames.SequenceEqual(new[] { "Off", "On" }) &&
                   (string)F45Graphics.CfgShadow.DefaultValue == "High" && (string)F45Graphics.CfgTexture.DefaultValue == "Full Res" && (bool)F45Graphics.CfgAo.DefaultValue == false &&
                   F45Graphics.PostNames.SequenceEqual(new[] { "H3VR2", "H3VR" }) && (string)F45Graphics.CfgPost.DefaultValue == "H3VR",
@@ -114,8 +114,151 @@ namespace Friendly45Range
             yield return null; yield return null;
             Check("settings put back", F45Graphics.CfgShadow.Value == s0 && F45Graphics.CfgTexture.Value == t0 && F45Graphics.CfgAo.Value == a0 && b.TexturesSkip == F45Graphics.TextureSkip && TexWidth(b, ti) == w0,
                   $"{F45Graphics.CfgShadow.Value}, {F45Graphics.CfgTexture.Value}, {F45Graphics.CfgAo.Value}; first texture {TexWidth(b, ti)} px");
+            // 3.8: every value of every row is a real step: its picture differs from its neighbor's (so an option that does
+            // nothing cannot come back). The view from 60 m up behind the range shows shadows out to 320 m, the textures,
+            // and the grading. By night the sun's shadows are off at every level (H3VR's night has none), so the shadow row
+            // is compared by day only
+            {
+                var ovFrom = new Vector3(sp.x, sp.y + 60f, sp.z - 50f); var ovTo = sp + new Vector3(0, 0, 30f);
+                var steps = new List<(string row, string a, string bName, double mad, double frac, double litFrac)>();
+                Color32[] prev = null; string prevName = null;
+                IEnumerator Shot(string name) { yield return StartCoroutine(Picture(b, "step_" + name, ovFrom, ovTo, 65f)); }
+                // 3.8.2: textures are compared up close, where their top mip is in use (from 60 m up, Full and Half Res
+                // gave the same picture): the ground at arm's length below the firing point, beside the tables
+                var nearFrom = sp + new Vector3(0.3f, 0.75f, 0.2f); var nearTo = sp + new Vector3(0.3f, 0f, 0.75f);
+                IEnumerator ShotNear(string name) { yield return StartCoroutine(Picture(b, "step_" + name, nearFrom, nearTo, 60f)); }
+                var texMem = new List<string>();
+                // 3.8.5: by night the view from 60 m up is black (0.13 % of its pixels above 0), so AO and the grading are
+                // compared where the night has light: the Vendo and its lamp's pool, as the night's own Vendo picture
+                // frames them (by day the overview stays)
+                var litFrom = ovFrom; var litTo = ovTo;
+                if (night && b.Vendo != null)
+                {
+                    var vt = b.Vendo.transform;
+                    litFrom = vt.position + vt.forward * 3.2f + Vector3.up * 1.6f; litTo = vt.position + Vector3.up * 1.1f;
+                }
+                IEnumerator ShotLit(string name) { yield return StartCoroutine(Picture(b, "step_" + name, litFrom, litTo, night ? 60f : 65f)); }
+                void Compare(string row, string name, bool[] live = null)
+                {
+                    var cur = lastPixels;
+                    if (prev != null && cur != null && prev.Length == cur.Length)
+                    {
+                        double sum = 0; int big = 0, lit = 0, litChanged = 0, n = 0;
+                        for (int i = 0; i < cur.Length; i++)
+                        {
+                            if (live != null && live[i]) continue;
+                            n++;
+                            float l0 = Lum(prev[i]), l1 = Lum(cur[i]);
+                            float d = Math.Abs(l1 - l0);
+                            sum += d; if (d > 4f) big++;
+                            // 3.8.5: in a dark (night) picture a real step is small in absolute terms: also counted, the
+                            // lit pixels (8/255 or more) whose level changes by at least 5 % of itself
+                            if (Math.Max(l0, l1) >= 8f) { lit++; if (d >= Math.Max(1f, 0.05f * Math.Max(l0, l1))) litChanged++; }
+                        }
+                        steps.Add((row, prevName, name, sum / Math.Max(1, n), (double)big / Math.Max(1, n), lit > 0 ? (double)litChanged / lit : 0));
+                    }
+                    prev = cur; prevName = name;
+                }
+                // 3.8.5: for the rows shot in the lit view: value a, value b, value a again; what differs between the two
+                // pictures of a moves by itself (the Vendo's screen) and is left out (grown by 4 pixels)
+                bool[] LiveMask(Color32[] a1, Color32[] a2, int w, int h)
+                {
+                    var m = new bool[a1.Length];
+                    for (int i = 0; i < a1.Length; i++)
+                        if (a1[i].r != a2[i].r || a1[i].g != a2[i].g || a1[i].b != a2[i].b)
+                        {
+                            int y = i / w, x = i % w;
+                            for (int dy = -4; dy <= 4; dy++) for (int dx = -4; dx <= 4; dx++)
+                            {
+                                int yy = y + dy, xx = x + dx;
+                                if (yy >= 0 && yy < h && xx >= 0 && xx < w) m[yy * w + xx] = true;
+                            }
+                        }
+                    return m;
+                }
+                string sv0 = F45Graphics.CfgShadow.Value, tv0 = F45Graphics.CfgTexture.Value, pv0 = F45Graphics.CfgPost.Value; bool av0 = F45Graphics.CfgAo.Value;
+                try
+                {
+                    if (!night && F45Shading.ShadowsAvailable)
+                    {
+                        prev = null;
+                        foreach (var n in F45Graphics.ShadowNames)
+                        {
+                            F45Graphics.CfgShadow.Value = n; for (int k = 0; k < 6; k++) yield return null;
+                            yield return StartCoroutine(Shot("shadow_" + n.Replace(" ", "")));
+                            Compare("Shadow Quality", n);
+                        }
+                        F45Graphics.CfgShadow.Value = sv0;
+                    }
+                    prev = null;
+                    foreach (var n in F45Graphics.TextureNames)
+                    {
+                        F45Graphics.CfgTexture.Value = n; for (int k = 0; k < 6; k++) yield return null;
+                        yield return StartCoroutine(ShotNear("texture_" + n.Replace(" ", "")));
+                        Compare("Texture Quality", n);
+                        texMem.Add($"{n} {Texture.currentTextureMemory / 1048576} MB (the level's own {LevelTextureBytes(b) / 1048576} MB)");
+                    }
+                    F45Graphics.CfgTexture.Value = tv0;
+                    if (F45Shading.AoAvailable)
+                    {
+                        F45Graphics.CfgAo.Value = false; for (int k = 0; k < 6; k++) yield return null;
+                        yield return StartCoroutine(ShotLit("ao_Off"));
+                        var a1 = lastPixels;
+                        F45Graphics.CfgAo.Value = true; for (int k = 0; k < 6; k++) yield return null;
+                        yield return StartCoroutine(ShotLit("ao_On"));
+                        var bOn = lastPixels; int lw = lastW, lh = lastH;
+                        F45Graphics.CfgAo.Value = false; for (int k = 0; k < 6; k++) yield return null;
+                        yield return StartCoroutine(ShotLit("ao_Off_again"));
+                        var liveAo = LiveMask(a1, lastPixels, lw, lh);
+                        prev = a1; prevName = "Off"; lastPixels = bOn;
+                        Compare("Ambient Occlusion", "On", liveAo);
+                        F45Graphics.CfgAo.Value = av0;
+                    }
+                    {
+                        string pA = F45Graphics.PostNames[0], pB = F45Graphics.PostNames[1];
+                        F45Graphics.CfgPost.Value = pA; for (int k = 0; k < 6; k++) yield return null;
+                        yield return StartCoroutine(ShotLit("post_" + pA));
+                        var p1 = lastPixels;
+                        F45Graphics.CfgPost.Value = pB; for (int k = 0; k < 6; k++) yield return null;
+                        yield return StartCoroutine(ShotLit("post_" + pB));
+                        var pOn = lastPixels; int pw = lastW, ph = lastH;
+                        F45Graphics.CfgPost.Value = pA; for (int k = 0; k < 6; k++) yield return null;
+                        yield return StartCoroutine(ShotLit("post_" + pA + "_again"));
+                        var livePost = LiveMask(p1, lastPixels, pw, ph);
+                        prev = p1; prevName = pA; lastPixels = pOn;
+                        Compare("Post Processing", pB, livePost);
+                    }
+                }
+                finally
+                {
+                    F45Graphics.CfgShadow.Value = sv0; F45Graphics.CfgTexture.Value = tv0; F45Graphics.CfgAo.Value = av0; F45Graphics.CfgPost.Value = pv0;
+                }
+                for (int k = 0; k < 6; k++) yield return null;
+                // a step is real when the mean luma difference is at least 0.05/255 or 0.1 % of the pixels change by more than 4/255
+                bool allReal = steps.Count > 0 && steps.All(x => x.mad >= 0.05 || x.frac >= 0.001 || x.litFrac >= 0.005);
+                Check("every value of the graphics settings is a real step (its picture differs from its neighbor's)", allReal,
+                      string.Join("; ", steps.Select(x => $"{x.row} {x.a} -> {x.bName}: mean {x.mad:F2}/255, {x.frac * 100:F2} % of pixels over 4/255, {x.litFrac * 100:F2} % of the lit pixels by 5 % or more")) +
+                      $"; AO and Post Processing shot {(night && b.Vendo != null ? "at the Vendo and its lamp's pool (the night's light)" : "from 60 m above the range")}, with what moves by itself left out" +
+                      $"{(night ? "; Shadow Quality not compared by night (no sun shadows at any level, as in H3VR)" : "")}; texture memory (all textures loaded): {string.Join(", ", texMem)}; config entries no longer read, removed this session: {Plugin.OrphansRemoved}" +
+                      $"{(F45Graphics.ShadowMappedFrom != null ? $"; the config's Shadow Quality '{F45Graphics.ShadowMappedFrom}' was read as Turbo Potato" : "")} (pass: every step at least 0.05/255 mean, or 0.1 % of pixels over 4/255, or 0.5 % of the lit pixels by 5 % or more)");
+            }
             // shadows, SSAO, and post-processing are exercised in their own stage (AutotestShading.cs)
             Log("shadows and SSAO: shader bundle " + F45Shading.BundleState);
+        }
+
+        /// <summary>3.8.5: the level's own textures as they are now (each mip level's size for its format, summed): the
+        /// figure 3.8.2 printed was the build-time total, the same at every Texture Quality value</summary>
+        static long LevelTextureBytes(LevelBuilder b)
+        {
+            long sum = 0;
+            for (int i = 0; i < b.TextureCount; i++)
+            {
+                var t = b.TextureAt(i);
+                if (t == null) continue;
+                for (int m = 0; m < t.mipmapCount; m++)
+                    sum += UnityEngine.Experimental.Rendering.GraphicsFormatUtility.ComputeMipmapSize(Math.Max(1, t.width >> m), Math.Max(1, t.height >> m), t.graphicsFormat);
+            }
+            return sum;
         }
 
         static int BigTexture(LevelBuilder b)

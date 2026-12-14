@@ -2178,3 +2178,288 @@ the grass (H3VR 57 degrees, ours about 70 after the fix by the model) is also op
 - Color: 3.7.0's sunlit hill grass measured (122, 132, 67), saturation 0.49 (predicted (124, 133, 72); 3.6 (137, 144, 93),
   0.36; H3VR (125, 123, 66), 0.47). The gravel is unchanged at (130, 124, 111), as expected (the overlays keep their
   specular).
+
+## Revision 3.8 (plugin 3.8.0; no bundle rebuild, no re-extract): benchmark, and the settings cleaned up
+
+### Benchmark (self-test stage, `-f45-bench`)
+VR cost cannot be read from the self-test's 1600x900 pictures or its desktop frame time, so the benchmark renders
+what a headset renders. It uses two eye cameras 64 mm apart, each drawing the whole frame into its own off-screen target:
+the game runs OpenXR multi-pass, so each eye is a full URP camera render.
+- Per eye: 2016x2240 (SteamVR's 100 % for a Valve Index; the game's Render Scale "Quest (1.0x)" is the headset's own
+  recommended size), vertical field of view 104 degrees, MSAA 2 (the game's default "Quest (2x MSAA)"), HDR and
+  post-processing as the head camera.
+- The head camera and every other on-screen camera are off; vSyncCount 0 and targetFrameRate -1.
+- Two cameras cull twice where XR multi-pass culls once, so culling CPU time is slightly overstated. The mod's shadow
+  map is fitted once per frame for both eyes, as in the headset.
+
+Spots: spawn_downrange, range_far (300 m downrange), densest_trees (the direction from the spawn with the most foliage
+within 200 m), ground_close (45 cm up, grazing), tables_behind, behind, foliage_near, and a pan (-100 to +100 degrees
+of yaw over at least 6 s).
+
+Settings, one at a time from the defaults:
+- base (High, AO off, H3VR grading, Full Res);
+- shadow_off, shadow_medium, shadow_ultra;
+- foliage_normals_off, ao_on, post_h3vr2;
+- tex_half, tex_quarter, tex_eighth;
+- base_again.
+
+Each spot gets 0.75 s of warm-up and 3 s of measurement.
+
+Recorded per row:
+- wall frame time (average, p50, p95, p99);
+- CPU (frame, main thread, render thread) and GPU time from FrameTimingManager when the player has it on;
+- every profiler counter this player supplies (draw calls, batches, SetPass calls, triangles, vertices, shadow casters,
+  memory, GC; the log lists which are valid);
+- the mod's passes' ProfilingSampler CPU and GPU times where recording works;
+- managed allocations per frame;
+- a CPU estimate of what the left eye sees (renderers, triangles, each LOD group's active level) and the casters inside
+  each cascade's culling planes.
+
+The census (JSON) holds:
+- load time and memory (textures, the level's meshes);
+- renderers, materials, and LOD groups;
+- rigidbodies awake while idle;
+- colliders by kind;
+- behaviours with Update, LateUpdate, or FixedUpdate;
+- particle systems, audio sources, and lights.
+
+Repeatability: base is measured first and last; the log gives the change per spot and the spread of the three thirds of
+each window. A frame-rate cap is flagged when a row sits at a round frame time.
+
+The mod's own passes are also measured by difference:
+- shadows: base minus shadow_off;
+- foliage normals: base minus foliage_normals_off;
+- AO: ao_on minus base;
+- grading: base minus post_h3vr2.
+
+A left-eye picture per spot and setting (`bench\`) is the reference for proving that an optimization leaves the picture
+unchanged.
+
+### Settings: only real steps
+- Shadow Quality was Ultra, High, Medium, Low, Potato, and Turbo Potato.
+  - Low, Potato, and Turbo Potato all drew no shadows, and no other setting follows the level, so they were the same
+    picture at the same cost. Low and Potato are removed; Turbo Potato stays as the bottom step, as the user asked.
+  - Now: Ultra (4 cascades to 320 m, 2048x2048 atlas, 1024 per cascade), High (2 cascades to 160 m, 2048x1024),
+    Medium (1 cascade to 80 m, 1024), Turbo Potato (none).
+  - A config holding Low or Potato reads as Turbo Potato, with one log line. Without this mapping, BepInEx's list check
+    would have turned it into Ultra.
+- Texture Quality (Full, Half, Quarter, Eighth: 0-3 top mip levels left out), Ambient Occlusion, and Post Processing are
+  each real steps and stay.
+- Every config entry in Graphics, Lighting, and Debug is read by the code and stays.
+- Entries no setting reads any more (BepInEx keeps such "orphaned" entries and writes them back) are removed from the
+  file with one log line. In practice these are the pre-3.3 Lighting.NightAmbientIntensity and NightMoonIntensity.
+- New self-test check: each value's picture (from 60 m above, behind the range) differs from its neighbor's (at least
+  0.05/255 mean luma or 0.1 % of pixels over 4/255). By night the shadow row is not compared: no level has sun shadows
+  there, as in H3VR.
+
+### 3.8.1: baseline (3.8.0, RTX 5090 desktop, 2 x 2016x2240, MSAA 2) and round 1
+Baseline, means over the seven fixed spots:
+
+| level, setting | frame (ms) | draw calls | SetPass | triangles |
+|---|---|---|---|---|
+| day, base (High) | 2.01 | 2150-2960 | 1226-1415 | 3.6-4.0 M |
+| day, shadows off | 1.32 | 570-1080 | 68-124 | 1.35-1.53 M |
+| day, foliage normals off | 1.87 | 2010-2675 | 1162-1320 | 3.4-3.55 M |
+| day, Medium / Ultra | 1.93 / 2.19 | 2251 / 4533 (spawn) | 862 / 2470 | 3.07 / 6.0 M |
+| day, AO on / H3VR2 post | 2.26 / 1.82 | | | |
+| night, base | 1.26 | about 1060 | about 134 | 1.5 M |
+| night, AO on / H3VR2 post | 1.83 / 1.09 | | | |
+
+- The frame barely depends on the view (1.91-2.07 ms) because most of the day frame's work does not. On High, the
+  shadow map adds about 1,600 draws, 1,200 SetPass calls, and 2.4 M triangles a frame wherever the eye looks (the
+  cascades are boxes around the view sphere, not the frustum), against the eyes' own 1,070 draws and 1.5 M triangles.
+- The profiler's "Main Thread" equals the wall time, so the frame is set by the main thread or by what it waits for.
+  FrameTimingManager is off in the game's player: it is a player build setting and cannot be enabled from a plugin.
+  The benchmark therefore splits CPU and GPU by eye size: eye_quarter_px and eye_double_px.
+- Night AO costs more than day AO (0.55 against 0.25 ms) because the night base draws none of the mod's passes. AO on
+  adds the camera depth texture and the resolve, which by day the shadows already pay for.
+- Rendering is deterministic: two pictures of the same setting in one run are identical except the clay thrower's
+  animated panel (0.2-0.7 % of a picture). `tools/bench_compare.py` masks those pixels out and calls a change exact
+  only when everything else is identical.
+
+Round 1:
+- The shadow map's casters are drawn sorted by material (SortingCriteria.CommonOpaque, which includes
+  OptimizeStateChanges) instead of unsorted. In 3.8.0 the caster shader reads each draw's own material, so an unsorted
+  list rebinds per draw (the 1,200 SetPass calls).
+- Exact: the map is depth only, written with LEqual and no blending, so the order of the draws cannot change a texel.
+- The benchmark adds casters_unsorted (the before, in the same run) and shadow_map_skipped (the caster draws skipped:
+  the shadows' cost split into the map and the rest; its picture is not valid).
+- The level's census counts the mod's casters by layer (the census and caster columns read 0 before: the level's
+  renderers have Unity's shadowCastingMode off).
+
+### 3.8.2: round 1's results, and the benchmark made reproducible
+Round 1 measured (day, spawn_downrange; the other spots agree within about 0.05 ms):
+
+| | ms | draw calls | SetPass |
+|---|---|---|---|
+| base (casters sorted) | 2.006 | 3108 | 828 |
+| casters_unsorted (3.8.0's order) | 2.073 | 3134 | 1537 |
+| shadow_map_skipped (no caster draws) | 1.884 | 1530 | 333 |
+| foliage_normals_off | 1.864 | 2829 | 744 |
+| shadow_off | 1.339 | 1240 | 246 |
+| post_h3vr2 (no H3VR grading) | 1.792 | | |
+| ao_on | 2.267 | | |
+| eye_quarter_px / eye_double_px | 1.554 / 3.239 | | |
+
+- The shadow map's own draws cost 0.12 ms, about 1,580 draws and 2.0 M triangles. Sorting halved its SetPass calls for
+  about 0.05 ms. The map's per-draw CPU work is not where the shadows' cost goes.
+- Of the shadows' 0.67 ms, 0.14 is the foliage normals pass, and about 0.41 is the resolve plus the camera depth texture
+  and the pass's set-up. resolve_skipped now splits these.
+- Doubling the pixels adds 1.2 ms; a quarter of them saves 0.45 ms. The frame is largely pixel-bound even on this card,
+  so the full-screen passes come first.
+- The sorted and unsorted pictures differed only on objects that moved during the run: shells and magazines rolling on
+  the tables (they differ between base and base_again too), a small animated creature on the ground, and the Vendo screen.
+- The benchmark now holds physics still (Physics.simulationMode Script) except in physics_running. Once per spot it
+  saves a mask of everything that can move or settle between runs: what changes when the renderers of rigidbodies,
+  animated objects, and everything not built by the level are hidden. bench_compare masks those pixels out across runs.
+- The 85 extra draws per eye that round 1's run had in the three downrange views, in every setting including shadows
+  off, are not from the sorting. The run's pictures differ there only where the pots settled differently. The new
+  `_bench_visible.txt` lists the visible renderers by top-level object per spot, to find them.
+
+### 3.8.3: the resolve's early-outs (bench switches until proven), and a proof stage
+Round 2 (two runs, day, means over the spots):
+
+| setting | run a | run b |
+|---|---|---|
+| base | 1.98 ms | 1.96 ms |
+| resolve_skipped | 1.76 ms | 1.76 ms |
+| shadow_map_skipped | 1.82 ms | 1.82 ms |
+| foliage_normals_off | 1.83 ms | 1.83 ms |
+| shadow_off | 1.32 ms | 1.32 ms |
+
+That puts the resolve at about 0.22 ms, the map at 0.16, the foliage normals at 0.15, and the grading at 0.2.
+
+Sorted against unsorted, the pictures still differed by 1/255 on a few hundred pixels outside the moving parts, and by
+up to 54/255 on six pixels. The six are the shotgun's sling swivel on the table, which the game's own joint code
+moves with physics held. The 1/255 pixels lie 9-120 pixels from the animated screens. Neither is a difference in the
+shadow map.
+
+The new proof stage settles each switch with its own sandwich: off, on, off again, five frames apart. Only what differs
+between the two "off" pictures counts as moving.
+
+Resolve shader, now one shared program and two passes:
+- `_F45ResolveOpt.x`: no write where the factor is exactly 1.0. This is exact by construction: the multiply blend by
+  1.0 changes nothing, in any rounding mode.
+- `_F45ResolveOpt.y`: beyond the shadow distance with AO off, return exactly 1 before rebuilding the normal and before
+  PCF. The value it replaces is (a + s) / (a + s), which the GPU may compute as 0.99999994. So this switch is exact
+  only if the proof stage shows identical pictures.
+- Pass 1: drawn with the camera's MSAA depth bound read-only and the triangle at a fixed depth (the shadow distance with
+  AO off, else just short of the far plane), with ZTest Greater. Pixels behind it fail the depth test before shading.
+  At MSAA silhouettes against the sky, the sky samples are then not multiplied where pass 0 multiplied every sample, so
+  this one is expected to change edge pixels. The proof stage will say.
+- All three switches are off by default, so the shipped picture is 3.8.2's until each is proven.
+
+The benchmark now:
+- holds physics still from the moment the level is built, so props and items stay at their authored and spawned poses;
+- builds the dynamic mask only from animated renderers and world-space canvases;
+- writes `_bench_proof.csv`;
+- counts canvas elements in `_bench_visible.txt`. The extra downrange draws between loads were not among the visible
+  renderers of the two runs, so canvases (the clay thrower's panel, the Vendo) are the next suspects.
+
+### 3.8.4: the early-outs measured and removed; where the pixel cost is
+Round 3 (two runs, day, means over the seven spots):
+
+| setting | full size | a quarter of the pixels |
+|---|---|---|
+| base | 1.98 ms | 1.41 ms |
+| resolve_skipped | 1.77 ms | 1.42 ms |
+| discard / far / depth reject / all three | 2.01 / 2.01 / 1.99 / 1.99 ms | - / 1.44 / 1.44-1.47 / 1.41-1.44 ms |
+| foliage_normals_off | 1.85 ms | 1.39 ms |
+| post_h3vr2 | 1.78 ms | 1.37 ms |
+| shadow_off | 1.33 ms | 1.06 ms |
+
+- None of the resolve's early-outs saves anything, not even the depth reject that stops shading on much of the screen.
+  Leaving the resolve out saves 0.21 ms at full size and nothing at a quarter. The resolve's cost is therefore not its
+  arithmetic but traffic proportional to pixels that the pass's existence causes: a full read and write of the 2x MSAA
+  HDR color per eye under its multiply blend, and whatever native-render-pass split it forces.
+- The same holds for the foliage normals (0.13 ms against 0.02) and the grading (0.20 against 0.04). The H3VR
+  grading's volume also adds bloom: 26 render textures against 15 with H3VR2's post.
+- Proofs:
+  - resolve_far is not exact (571 pixels, up to 3/255).
+  - The depth reject differed on 110,000-290,000 pixels: wrong as built.
+  - The discard was exact.
+  - All three are removed, and the resolve shader is back to 3.8.2's source. With the 3.8.3 bundle, `_F45ResolveOpt`
+    is never set, so it reads 0 and the branches are off.
+- Shipped: the casters sorted, as since 3.8.1. Its proof read identical at every spot but 1-2 pixels at 1/255 near
+  moving parts. The discard, exact by construction, showed the same, so that is the proof's own floor.
+- 3.8.4 adds a strict variant to every proof: only the level's own non-animated objects drawn, zero tolerance, no
+  mask. It also logs one frame's render graph (RenderGraph.debugParams logging, reached by reflection) for base,
+  shadow_off, post_h3vr2, ao_on, resolve_skipped, and foliage_normals_off, and puts the URP asset's and renderer's
+  settings in the census.
+- The benchmark's one exception line is the game's own at quit, in the Hub: VirtualRigidbody.OnDestroy, as in 3.8.1's
+  self-test.
+
+### 3.8.4 results and the end of the exact optimization work
+Sorting the shadow casters is exact. Its proof (off, on, off again, five frames apart) read identical at all seven spots
+in both runs in the strict variant: only the level's own non-animated objects, zero tolerance, no mask. With
+everything drawn, it read identical except 1-3 pixels at 1/255 beside the moving parts at tables_behind. That is the
+proof's own floor: the discard, exact by construction, showed the same.
+
+What the render graph log shows (one frame per setting at the spawn; RenderGraph.debugParams logFrameInformation and
+logResources):
+- Each eye renders into a 2x MSAA LDR target (_CameraTargetAttachment, R8G8B8A8_SRGB, 34 MB) with a D32S8 2x MSAA depth
+  (69 MB). The game's head camera has HDR off.
+- The mod's passes add per eye:
+  - the depth copy (_CameraDepthTexture, R32, 17 MB). The game alone does not make one; URP copies after the opaques
+    because the pass asks for the depth (ConfigureInput);
+  - the foliage normals (RGBA16F, 34 MB). Their own depth buffer is memoryless: 0 MB, never stored;
+  - the resolve's read-write of the MSAA color.
+- The H3VR grading adds its target (R8G8B8A8_SRGB, 17 MB) and the volume's bloom chain: 5 levels down and up from half
+  size, 11 textures. That is why post_h3vr2 has 15 render textures against base's 26.
+- In this player the log lists resources and their lifetimes but not the native render passes or their merges.
+
+The one experiment that would have let RenderGraph merge the resolve into the native pass of the sky and the
+transparents (3.8.3's depth reject: the camera depth declared on the resolve) saved nothing. So no structural saving is
+supported by the evidence, and none is built.
+
+One exact candidate stays unbuilt and unproven: sampling the MSAA depth attachment directly (the farthest of the two
+samples, as URP's copy keeps it) instead of the copy. It saves the copy, a 69 MB read and a 17 MB write per eye, but
+every depth read in the resolve and AO then reads two samples. The net is unknown, perhaps ±0.05 ms here.
+
+Final table (day, 2 x 2016x2240, MSAA 2, RTX 5090, means over the seven spots, runs r4a / r4b):
+
+| setting | frame | at a quarter of the pixels | what it isolates |
+|---|---|---|---|
+| base (High, AO off, H3VR grading) | 1.98 ms | 1.41 ms | |
+| shadow_off (Turbo Potato) | 1.32 / 1.30 ms | 1.06 ms | all shadow work: 0.66 ms |
+| shadow_map_skipped | 1.82 ms (r2) | | the map's draws: 0.16 ms |
+| foliage_normals_off | 1.85 / 1.84 ms | 1.39 ms | the normals pass: 0.13 ms |
+| resolve_skipped | 1.76 ms | 1.42 ms | the resolve: 0.21 ms, all pixel traffic |
+| post_h3vr2 | 1.78 / 1.77 ms | 1.37 ms | H3VR grading and bloom: 0.20 ms |
+| ao_on | 2.23 / 2.21 ms | 1.45 ms | AO: 0.24 ms |
+| casters_unsorted (3.8.0) | 2.02 / 2.01 ms | | sorting: -0.04 ms, the one exact saving |
+
+Night: base 1.26 ms; AO on 1.83 ms (it adds the depth copy and the resolve too).
+
+Exactly recovered: 0.04 ms (2 %), and the SetPass calls halved (1,380 to 670). The rest of the mod's cost is what it
+draws.
+
+The benchmark stays a tool:
+- `-f45-bench` with `-f45-bench-configs`, `-f45-bench-spots`, `-f45-bench-quarter`, `-f45-bench-eye`, and
+  `-f45-bench-proof`;
+- `tools/bench_compare.py` for comparisons across runs and within one run.
+
+### For the user to decide (not exact; none built)
+Gains are measured or estimated on the RTX 5090. On a mid-range card (RX 5700 XT, RX 580 class) the pixel-bound parts
+take about 5-10 x as long. Each would be offered as a new step on the Friendly 45 page, off by default.
+
+| change | what changes in the picture | gain here | mid-range (estimate) |
+|---|---|---|---|
+| Shadow resolve at half resolution, depth-aware upsample | shadow edges slightly softer; thin leaf shadows a little blurred | about 0.15 ms of the resolve's 0.21 | 0.8-1.5 ms |
+| Foliage normals at half resolution | at needle edges the depth normal is used more often (a few more light or dark needle pixels) | about 0.09 ms of 0.13 | 0.5-0.9 ms |
+| H3VR bloom starting at a quarter instead of half size | the glow around bright sky and screens slightly wider and softer | about 0.05-0.08 ms | 0.3-0.6 ms |
+| H3VR grading through URP's own color lookup (a 3D LUT baked from it) | colors differ by the LUT's interpolation, about 1/255; saves one full-screen pass | about 0.05-0.1 ms | 0.3-0.7 ms |
+| Shadow casters one LOD lower in the far cascade | the shapes of distant tree shadows a little coarser | about 0.05 ms (part of the map's 0.16) | 0.2-0.4 ms |
+| (already offered) Shadow Medium / Turbo Potato | one cascade to 80 m / no sun shadows | 0.06 / 0.66 ms | 0.3-0.6 / 3-6 ms |
+
+### 3.8.5: the settings-step check by night
+By night, 3.8.4's check compared AO and the grading from 60 m above the range, a picture that is black at night (0.13 %
+of its pixels above 0), so neither showed a difference. The night is lit only near the Vendo and its lamp. Changes:
+- By night, the AO and Post Processing rows are shot there, framed as the night's own Vendo picture frames it. By day
+  they keep the overview.
+- Both rows take a picture at one value, one at the other, and one at the first again. What differs between the two
+  pictures of the same value (the Vendo's screen, the creature) is left out.
+- A third pass criterion, for dark pictures: 0.5 % of the lit pixels (8/255 or more) changing by at least 5 % of their
+  level.
+- The texture memory line now gives the level's own textures as they are at each value (each mip level's size for its
+  format). 3.8.4 printed the build-time total in every row.

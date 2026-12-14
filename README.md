@@ -63,7 +63,7 @@ To remove the mod, delete the `Friendly45Range` folder. Your saves are untouched
 | Gameplay.OwnVaultScenes | true | Vault scene saves made here belong to these levels. |
 | Display.ShortGridDescription | true | The sandbox grid shows "Sandbox Scene" like the other levels; the level page shows H3VR's description. |
 | Debug.FlatNormalMaps | true | Surfaces without a normal map of their own get a flat one so they are lit like the rest (off: the old, darker far ground, for comparison). |
-| Friendly 45 Settings.ShadowQuality | High | H3VR's quality level for these levels' shadows: Ultra, High, Medium, Low, Potato, Turbo Potato. |
+| Friendly 45 Settings.ShadowQuality | High | Shadows in these levels, by H3VR's level names: Ultra (4 cascades, 320 m), High (2 cascades, 160 m), Medium (1 cascade, 80 m), Turbo Potato (no shadows). H3VR's Low and Potato also have no shadows; a config holding them reads as Turbo Potato. |
 | Friendly 45 Settings.TextureQuality | Full Res | Full Res, Half Res, Quarter Res, or Eighth Res for this mod's own textures. The game's own textures are not affected. |
 | Friendly 45 Settings.AmbientOcclusion | false | H3VR's "SSAO (CRAZY EXPENSIVE)" in these levels. |
 | Friendly 45 Settings.PostProcessing | H3VR | `H3VR`: H3VR's own color grading and bloom in these levels. `H3VR2`: the game's own picture. |
@@ -157,3 +157,6 @@ takes them. The grips are built into the mod.
   `-f45-autotest-out <folder>` and `-f45-autotest-return`. It logs numbered checks and
   `[Friendly45] autotest: N passed, M failed`, and saves pictures of the level. `-f45-autotest indoor` instead loads
   the game's own Indoor Range (nothing built), returns to the Hub, and quits, for comparing logs with a plain load.
+  `-f45-bench` (with `-f45-autotest day` or `night`) runs only a benchmark instead: two eye views at a headset's
+  resolution, from fixed spots and settings, written to `F45_<level>_bench.csv` and `.json` beside the pictures;
+  `-f45-bench-also` runs it after the full self-test (options in the header of `src/AutotestBench.cs`).

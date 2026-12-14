@@ -13,6 +13,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
@@ -26,7 +27,7 @@ namespace Friendly45Range
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "retubed.mods.friendly45range";
-        public const string Version = "3.7.1";
+        public const string Version = "3.8.5";
         public const string MinExtractor = "2.9.0";
         public const int CacheFormat = 7;
 

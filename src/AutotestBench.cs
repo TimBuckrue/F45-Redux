@@ -33,6 +33,7 @@ namespace Friendly45Range
     public partial class Autotest
     {
         static bool _bench, _benchAlso;
+        static SimulationMode? benchPhysicsMode;
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
         internal static void ReadBenchArgs()
@@ -44,7 +45,9 @@ namespace Friendly45Range
 
         sealed class BenchConfig
         {
-            internal string name, shadow, texture, post; internal bool ao, foliageOff;
+            internal string name, shadow, texture, post; internal bool ao, foliageOff, skipCasters, unsortedCasters, skipResolve, physics; internal float eyeScale = 1f;
+            internal BenchConfig Clone(string n) => (BenchConfig)MemberwiseClone() is BenchConfig c ? WithName(c, n) : null;
+            static BenchConfig WithName(BenchConfig c, string n) { c.name = n; return c; }
             internal BenchConfig(string n, string s, bool a, string p, string t, bool fo = false) { name = n; shadow = s; ao = a; post = p; texture = t; foliageOff = fo; }
         }
 
@@ -126,7 +129,7 @@ namespace Friendly45Range
             var configs = new List<BenchConfig>
             {
                 new BenchConfig("base", "High", false, "H3VR", "Full Res"),
-                new BenchConfig("shadow_off", "Low", false, "H3VR", "Full Res"),
+                new BenchConfig("shadow_off", F45Graphics.ShadowOffName, false, "H3VR", "Full Res"),
                 new BenchConfig("shadow_medium", "Medium", false, "H3VR", "Full Res"),
                 new BenchConfig("shadow_ultra", "Ultra", false, "H3VR", "Full Res"),
                 new BenchConfig("foliage_normals_off", "High", false, "H3VR", "Full Res", true),
@@ -135,9 +138,31 @@ namespace Friendly45Range
                 new BenchConfig("tex_half", "High", false, "H3VR", "Half Res"),
                 new BenchConfig("tex_quarter", "High", false, "H3VR", "Quarter Res"),
                 new BenchConfig("tex_eighth", "High", false, "H3VR", "Eighth Res"),
+                // 3.8 round 1: the shadows' cost split (the map's caster draws skipped: the picture is not valid), the
+                // casters in 3.7's unsorted order (the before of round 1), and the eye size at a quarter and at twice the
+                // pixels (what scales with pixels is GPU fill; what does not is per-draw CPU work)
+                new BenchConfig("shadow_map_skipped", "High", false, "H3VR", "Full Res") { skipCasters = true },
+                new BenchConfig("casters_unsorted", "High", false, "H3VR", "Full Res") { unsortedCasters = true },
+                // 3.8.2: the resolve alone (base minus this), and the props' physics running (the benchmark otherwise holds
+                // the physics still, so that the pictures of one run show every object in the same place)
+                new BenchConfig("resolve_skipped", "High", false, "H3VR", "Full Res") { skipResolve = true },
+
+                new BenchConfig("physics_running", "High", false, "H3VR", "Full Res") { physics = true },
+                new BenchConfig("eye_quarter_px", "High", false, "H3VR", "Full Res") { eyeScale = 0.5f },
+                new BenchConfig("eye_double_px", "High", false, "H3VR", "Full Res") { eyeScale = 1.41421356f },
                 new BenchConfig("base_again", "High", false, "H3VR", "Full Res"),
             };
             if (onlyConfigs.Length > 0) configs = configs.Where(c => onlyConfigs.Contains(c.name) || c.name == "base" || c.name == "base_again").ToList();
+            // 3.8.2: -f45-bench-quarter repeats the settings that split the mod's passes at a quarter of the pixels (half the
+            // width and height), so the table shows which costs scale with pixels (GPU fill) and which do not
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "-f45-bench-quarter") >= 0)
+            {
+                var q = new List<BenchConfig>();
+                foreach (var c in configs)
+                    if (c.eyeScale == 1f && new[] { "base", "shadow_off", "shadow_map_skipped", "resolve_skipped", "foliage_normals_off", "ao_on", "post_h3vr2" }.Contains(c.name))
+                    { var k = c.Clone(c.name + "@q"); k.eyeScale = 0.5f; q.Add(k); }
+                configs.InsertRange(configs.Count - 1, q);
+            }
 
             // ---- spots: the worst views a player has
             var spots = new List<BenchSpot>
@@ -155,6 +180,12 @@ namespace Friendly45Range
 
             // ---- frame pacing: no VSync, no cap
             int vs0 = QualitySettings.vSyncCount, fr0 = Application.targetFrameRate;
+            // ---- 3.8.2: the props' physics held still for the whole run (but physics_running), so every picture of the run
+            // shows each object where the others do: 3.8.1's pictures differed where shells rolled on the tables
+            var physicsMode0 = benchPhysicsMode ?? Physics.simulationMode;
+            Physics.simulationMode = SimulationMode.Script;
+            var dynMasks = new Dictionary<string, bool>();
+            var visibleByRoot = new List<string>();
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = -1;
 
@@ -218,6 +249,11 @@ namespace Friendly45Range
                     yield return StartCoroutine(SetGraphics(cfg.shadow, cfg.ao, cfg.post, 8));
                     if (F45Graphics.CfgTexture.Value != cfg.texture) { F45Graphics.CfgTexture.Value = cfg.texture; for (int i = 0; i < 8; i++) yield return null; }
                     F45Pass.FoliageNormalsOff = cfg.foliageOff;
+                    F45Pass.SkipCasterDraws = cfg.skipCasters;
+                    F45Pass.SortCasters = !cfg.unsortedCasters;
+                    F45Pass.SkipResolve = cfg.skipResolve;
+                    Physics.simulationMode = cfg.physics ? physicsMode0 : SimulationMode.Script;
+                    SetEyeSize(eyes, rts, Mathf.Max(64, Mathf.RoundToInt(eyeW * cfg.eyeScale)), Mathf.Max(64, Mathf.RoundToInt(eyeH * cfg.eyeScale)));
                     try
                     {
                         foreach (var spot in spots)
@@ -225,10 +261,15 @@ namespace Friendly45Range
                             var row = new BenchRow { config = cfg.name, spot = spot.name };
                             if (!spot.pan) rig.transform.SetPositionAndRotation(spot.from, Quaternion.LookRotation(spot.to - spot.from, Vector3.up));
                             else rig.transform.SetPositionAndRotation(spot.from, Quaternion.Euler(0f, spot.panYaw0, 0f));
+                            // 3.8.4: the render graph of one frame, as URP compiled it (passes, resources, native render passes),
+                            // at the spawn for the settings that add or remove the mod's passes
+                            if (spot.name == "spawn_downrange" && cfg.eyeScale == 1f && new[] { "base", "shadow_off", "post_h3vr2", "ao_on", "resolve_skipped", "foliage_normals_off" }.Contains(cfg.name))
+                                yield return StartCoroutine(LogGraph(Path.Combine(_out, $"F45_{b.Variant}_bench_graph_{cfg.name}.txt")));
                             // warm-up: the shadow map refits, the texture uploads finish, the timings settle
                             float until = Time.realtimeSinceStartup + 0.75f;
                             while (Time.realtimeSinceStartup < until) yield return null;
                             if (!spot.pan) CountView(b, eyes[0], row);
+                            if (!spot.pan && cfg.name == "base") visibleByRoot.Add($"{spot.name}: " + VisibleByRoot(eyes[0]));
                             var dts = new List<double>();
                             double cpu = 0, cpuM = 0, cpuR = 0, gpu = 0; int nT = 0, nG = 0;
                             var recSum = new Dictionary<string, double>(); var recN = new Dictionary<string, int>();
@@ -300,19 +341,113 @@ namespace Friendly45Range
                                 string file = $"F45_{b.Variant}_{cfg.name}_{spot.name}.png";
                                 SaveEye(rts[0], Path.Combine(picDir, file));
                                 row.picture = "bench/" + file;
+                                // 3.8.2: once per spot, the mask of what can differ between runs: every pixel that changes when
+                                // the objects that move or settle (anything with a rigidbody, and everything not built by the
+                                // level: the Vendo, the items, the player) are hidden, with their shadows
+                                if (cfg.name == "base" && !dynMasks.ContainsKey(spot.name))
+                                {
+                                    dynMasks[spot.name] = true;
+                                    var hidden = HideDynamic(b); var canv = HideCanvases();
+                                    try { for (int k = 0; k < 3; k++) yield return null; }
+                                    finally { foreach (var r in hidden) if (r != null) r.forceRenderingOff = false; foreach (var c in canv) if (c != null) c.enabled = true; }
+                                    string dfile = $"F45_{b.Variant}_dynmask_{spot.name}.png";
+                                    SaveDynMask(rts[0], Path.Combine(picDir, file), Path.Combine(picDir, dfile));
+                                    for (int k = 0; k < 2; k++) yield return null;
+                                }
                             }
                             rows.Add(row);
                         }
                     }
-                    finally { F45Pass.FoliageNormalsOff = false; }
+                    finally { F45Pass.FoliageNormalsOff = false; F45Pass.SkipCasterDraws = false; F45Pass.SortCasters = true; F45Pass.SkipResolve = false; Physics.simulationMode = SimulationMode.Script; }
                     // a short line per setting in the log
                     var cr = rows.Where(r => r.config == cfg.name).ToList();
                     Log($"benchmark {cfg.name}: " + string.Join(", ", cr.Select(r => $"{r.spot} {r.wallAvg:F2} ms ({1000.0 / Math.Max(r.wallAvg, 1e-3):F0} fps{(r.gpu > 0 ? $", GPU {r.gpu:F2}" : "")}{(r.cpuMain > 0 ? $", main {r.cpuMain:F2}, render {r.cpuRender:F2}" : "")}, spread {r.spreadPct:F1} %)")));
                 }
 
+                // ---- 3.8.3: the proof stage. For each optimization switch and spot: a picture with it off, one with it on,
+                // and one with it off again, a few frames apart. What differs between the two "off" pictures moves by itself
+                // (the screens, the creature); the switch is exact at that spot when "on" equals "off" everywhere else
+                if (pictures && BArg("-f45-bench-proof", "1") != "0")
+                {
+                    var proofs = new List<(string name, bool ao, Action<bool> set)>
+                    {
+                        ("casters_sorted", false, on => F45Pass.SortCasters = on),
+                    };
+                    var lines = new List<string> { "proof,variant,spot,moving_pct,differ_px,differ_over2_px,max_diff,off_vs_off_again_px,verdict" };
+                    SetEyeSize(eyes, rts, eyeW, eyeH);
+                    if (F45Graphics.CfgTexture.Value != "Full Res") { F45Graphics.CfgTexture.Value = "Full Res"; for (int i = 0; i < 8; i++) yield return null; }
+                    foreach (var (pname, pao, set) in proofs)
+                    {
+                        yield return StartCoroutine(SetGraphics("High", pao, "H3VR", 8));
+                        var verdicts = new List<string>();
+                        // 3.8.4: two variants per spot. "static": only the level's own objects that do not animate are drawn
+                        // (the items, the Vendo, the player, the screens and panels, and anything animated are hidden), so
+                        // nothing can move between the pictures and the verdict needs no mask at all (zero tolerance).
+                        // "full": everything drawn, with the off / off-again mask, as in 3.8.3
+                        foreach (var variant in new[] { "static", "full" })
+                        foreach (var spot in spots)
+                        {
+                            if (spot.pan) continue;
+                            rig.transform.SetPositionAndRotation(spot.from, Quaternion.LookRotation(spot.to - spot.from, Vector3.up));
+                            Color32[] A = null, B = null, A2 = null;
+                            List<Renderer> hiddenR = null; List<Canvas> hiddenC = null;
+                            try
+                            {
+                                if (variant == "static") { hiddenR = HideMoving(b); hiddenC = HideCanvases(); }
+                                set(false); for (int k = 0; k < 5; k++) yield return null; A = ReadEye(rts[0]);
+                                set(true); for (int k = 0; k < 5; k++) yield return null; B = ReadEye(rts[0]);
+                                set(false); for (int k = 0; k < 5; k++) yield return null; A2 = ReadEye(rts[0]);
+                            }
+                            finally
+                            {
+                                set(false);
+                                if (hiddenR != null) foreach (var r in hiddenR) if (r != null) r.forceRenderingOff = false;
+                                if (hiddenC != null) foreach (var c in hiddenC) if (c != null) c.enabled = true;
+                            }
+                            int w = rts[0].width, h = rts[0].height;
+                            var live = new bool[A.Length];
+                            int staticMoved = 0;
+                            for (int i = 0; i < A.Length; i++)
+                                if (A[i].r != A2[i].r || A[i].g != A2[i].g || A[i].b != A2[i].b)
+                                    staticMoved++;
+                            for (int i = 0; variant == "full" && i < A.Length; i++)
+                                if (A[i].r != A2[i].r || A[i].g != A2[i].g || A[i].b != A2[i].b)
+                                {
+                                    int y = i / w, x = i % w;
+                                    for (int dy = -4; dy <= 4; dy++)
+                                        for (int dx = -4; dx <= 4; dx++)
+                                        {
+                                            int yy = y + dy, xx = x + dx;
+                                            if (yy >= 0 && yy < h && xx >= 0 && xx < w) live[yy * w + xx] = true;
+                                        }
+                                }
+                            int nLive = 0, nDiff = 0, nDiff2 = 0, max = 0;
+                            for (int i = 0; i < A.Length; i++)
+                            {
+                                if (live[i]) { nLive++; continue; }
+                                int d = Math.Max(Math.Abs(A[i].r - B[i].r), Math.Max(Math.Abs(A[i].g - B[i].g), Math.Abs(A[i].b - B[i].b)));
+                                if (d > 0) { nDiff++; if (d > 2) nDiff2++; if (d > max) max = d; }
+                            }
+                            string verdict = nDiff == 0 ? "identical" : "DIFFERS";
+                            if (variant == "static" && staticMoved > 0) verdict += $" (static pictures not steady: off and off-again differ on {staticMoved} px)";
+                            lines.Add($"{pname},{variant},{spot.name},{100.0 * nLive / A.Length:F4},{nDiff},{nDiff2},{max},{staticMoved},{verdict}");
+                            verdicts.Add($"{variant} {spot.name} {verdict}{(nDiff > 0 ? $" ({nDiff} px, max {max}/255)" : "")}{(variant == "full" ? $" (moving {100.0 * nLive / A.Length:F2} %)" : "")}");
+                            if (nDiff > 0)
+                            {
+                                WritePixels(A, w, h, Path.Combine(picDir, $"F45_{b.Variant}_proof_{pname}_{variant}_{spot.name}_off.png"));
+                                WritePixels(B, w, h, Path.Combine(picDir, $"F45_{b.Variant}_proof_{pname}_{variant}_{spot.name}_on.png"));
+                            }
+                        }
+                        Log($"benchmark proof {pname}: " + string.Join(", ", verdicts));
+                    }
+                    File.WriteAllLines(Path.Combine(_out, $"F45_{b.Variant}_bench_proof.csv"), lines);
+                    F45Pass.SortCasters = true;   // the shipped order (the proof's "off" for this switch was the old order)
+                }
+
                 // ---- the table and the summary
                 WriteBenchCsv(Path.Combine(_out, $"F45_{b.Variant}_bench.csv"), b.Variant, rows);
                 File.WriteAllText(Path.Combine(_out, $"F45_{b.Variant}_bench.json"), censusJson);
+                File.WriteAllLines(Path.Combine(_out, $"F45_{b.Variant}_bench_visible.txt"), visibleByRoot);
                 BenchSummary(rows);
             }
             finally
@@ -326,6 +461,89 @@ namespace Friendly45Range
                 Application.targetFrameRate = fr0;
                 F45Graphics.CfgShadow.Value = s0; F45Graphics.CfgAo.Value = a0; F45Graphics.CfgPost.Value = p0;
                 if (F45Graphics.CfgTexture.Value != t0) F45Graphics.CfgTexture.Value = t0;
+                Physics.simulationMode = physicsMode0;
+                F45Pass.SkipResolve = false;
+                F45Pass.SortCasters = true;
+            }
+        }
+
+        /// <summary>3.8.2: switches off (forceRenderingOff) every renderer that can move or settle between runs; returns them</summary>
+        static List<Renderer> HideDynamic(LevelBuilder b)
+        {
+            var list = new List<Renderer>();
+            foreach (var r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+            {
+                if (r == null || !r.enabled || r.forceRenderingOff || r is ParticleSystemRenderer) continue;
+                // 3.8.3: physics is held from the load, so rigidbodies no longer count: only what animates by itself
+                bool dyn = r is SkinnedMeshRenderer || r.GetComponentInParent<Animator>(true) != null || r.GetComponentInParent<Animation>(true) != null;
+                if (!dyn) continue;
+                r.forceRenderingOff = true; list.Add(r);
+            }
+            return list;
+        }
+
+        /// <summary>3.8.4: for the strict proof: every renderer that is not the level's own or that animates (items, the
+        /// Vendo, the player, skinned or animated objects, particles) switched off; returns them</summary>
+        static List<Renderer> HideMoving(LevelBuilder b)
+        {
+            var list = new List<Renderer>();
+            foreach (var r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+            {
+                if (r == null || !r.enabled || r.forceRenderingOff) continue;
+                bool moving = r is ParticleSystemRenderer || r is SkinnedMeshRenderer || !r.transform.IsChildOf(b.transform)
+                              || r.GetComponentInParent<Animator>(true) != null || r.GetComponentInParent<Animation>(true) != null;
+                if (!moving) continue;
+                r.forceRenderingOff = true; list.Add(r);
+            }
+            return list;
+        }
+
+        /// <summary>3.8.3: the world-space canvases (screens and panels: the Vendo, the clay thrower's panel), switched off for
+        /// the dynamic mask; returns them</summary>
+        static List<Canvas> HideCanvases()
+        {
+            var list = new List<Canvas>();
+            foreach (var c in FindObjectsByType<Canvas>(FindObjectsSortMode.None))
+                if (c != null && c.enabled && c.renderMode == RenderMode.WorldSpace) { c.enabled = false; list.Add(c); }
+            return list;
+        }
+
+        /// <summary>the picture saved just before (full) against the eye's target now (dynamic objects hidden): white where
+        /// they differ</summary>
+        static void SaveDynMask(RenderTexture rt, string fullPath, string maskPath)
+        {
+            var prev = RenderTexture.active;
+            var now = new Texture2D(rt.width, rt.height, TextureFormat.RGBA32, false);
+            var full = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+            try
+            {
+                RenderTexture.active = rt;
+                now.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0, false);
+                now.Apply(false);
+                if (!full.LoadImage(File.ReadAllBytes(fullPath)) || full.width != rt.width || full.height != rt.height) return;
+                var a = now.GetPixels32(); var f = full.GetPixels32();
+                var m = new Color32[a.Length];
+                for (int i = 0; i < a.Length; i++)
+                {
+                    bool d = a[i].r != f[i].r || a[i].g != f[i].g || a[i].b != f[i].b;
+                    m[i] = d ? new Color32(255, 255, 255, 255) : new Color32(0, 0, 0, 255);
+                }
+                now.SetPixels32(m); now.Apply(false);
+                File.WriteAllBytes(maskPath, now.EncodeToPNG());
+            }
+            finally { RenderTexture.active = prev; UnityEngine.Object.Destroy(now); UnityEngine.Object.Destroy(full); }
+        }
+
+        static void SetEyeSize(Camera[] eyes, RenderTexture[] rts, int w, int h)
+        {
+            for (int e = 0; e < 2; e++)
+            {
+                if (rts[e] != null && rts[e].width == w && rts[e].height == h) continue;
+                var old = rts[e];
+                rts[e] = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB) { name = old != null ? old.name : "F45 bench eye", antiAliasing = 2 };
+                rts[e].Create();
+                eyes[e].targetTexture = rts[e];
+                if (old != null) { old.Release(); UnityEngine.Object.Destroy(old); }
             }
         }
 
@@ -402,10 +620,125 @@ namespace Friendly45Range
                     row.visTris += Tris(r);
                     if (lodOf.TryGetValue(r, out var li)) row.lodHist[Math.Min(3, li)]++;
                 }
-                if (F45ShadowFit.Valid && r.shadowCastingMode != ShadowCastingMode.Off && (casterMask & (1 << r.gameObject.layer)) != 0)
+                if (F45ShadowFit.Valid && (casterMask & (1 << r.gameObject.layer)) != 0)
                     for (int c = 0; c < Math.Min(4, F45ShadowFit.Count); c++)
                         if (GeometryUtility.TestPlanesAABB(F45ShadowFit.CascadePlanes[c], bb)) { row.casters[c]++; row.casterTris[c] += Tris(r); }
             }
+        }
+
+        /// <summary>3.8.2: every enabled renderer in the scene inside the eye's frustum, counted by its top-level object (the
+        /// level's, the game's, the items'), to explain draw-call differences between runs</summary>
+        static string VisibleByRoot(Camera cam)
+        {
+            var planes = GeometryUtility.CalculateFrustumPlanes(cam);
+            var by = new Dictionary<string, int>();
+            foreach (var r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+            {
+                if (r == null || !r.enabled || r.forceRenderingOff || !r.gameObject.activeInHierarchy) continue;
+                if ((cam.cullingMask & (1 << r.gameObject.layer)) == 0 || !GeometryUtility.TestPlanesAABB(planes, r.bounds)) continue;
+                var t = r.transform; while (t.parent != null && t.parent.parent != null) t = t.parent;
+                string k = (t.parent != null ? t.parent.name + "/" : "") + t.name;
+                by[k] = by.TryGetValue(k, out var n) ? n + 1 : 1;
+            }
+            // 3.8.3: world-space canvases draw through CanvasRenderers, which the loop above does not see
+            foreach (var c in FindObjectsByType<Canvas>(FindObjectsSortMode.None))
+            {
+                if (c == null || !c.isActiveAndEnabled || c.renderMode != RenderMode.WorldSpace) continue;
+                int n = 0;
+                foreach (var cr in c.GetComponentsInChildren<CanvasRenderer>(false)) if (cr != null && !cr.cull && cr.gameObject.activeInHierarchy) n++;
+                var t = c.transform; while (t.parent != null && t.parent.parent != null) t = t.parent;
+                string k = "canvas " + (t.parent != null ? t.parent.name + "/" : "") + t.name;
+                by[k] = by.TryGetValue(k, out var m) ? m + n : n;
+            }
+            return string.Join(", ", by.OrderByDescending(x => x.Value).Select(x => $"{x.Key} {x.Value}"));
+        }
+
+        /// <summary>3.8.4: turns on the RenderGraph's own frame logging (RenderGraph.debugParams: enableLogging,
+        /// logFrameInformation, logResources; internal, reached by reflection) for two frames and writes what it logs</summary>
+        IEnumerator LogGraph(string path)
+        {
+            var got = new List<string>();
+            Application.LogCallback cb = (msg, st, type) => got.Add(msg);
+            string how = SetGraphLogging(true);
+            Application.logMessageReceived += cb;
+            try { for (int k = 0; k < 3; k++) yield return null; }
+            finally { Application.logMessageReceived -= cb; SetGraphLogging(false); }
+            File.WriteAllText(path, how + "\n\n" + string.Join("\n", got));
+        }
+
+        static string SetGraphLogging(bool on)
+        {
+            const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+            try
+            {
+                object rg = null;
+                foreach (var f in typeof(UniversalRenderPipeline).GetFields(Any))
+                    if (typeof(UnityEngine.Rendering.RenderGraphModule.RenderGraph).IsAssignableFrom(f.FieldType))
+                    { rg = f.IsStatic ? f.GetValue(null) : (RenderPipelineManager.currentPipeline is UniversalRenderPipeline p ? f.GetValue(p) : null); if (rg != null) break; }
+                if (rg == null) return "no RenderGraph found on UniversalRenderPipeline";
+                var dpf = rg.GetType().GetField("debugParams", Any);
+                var dpp = dpf == null ? rg.GetType().GetProperty("debugParams", Any) : null;
+                object dp = dpf != null ? dpf.GetValue(rg) : dpp?.GetValue(rg);
+                if (dp == null) return "RenderGraph has no debugParams";
+                var set = new List<string>();
+                foreach (var n in new[] { "enableLogging", "logFrameInformation", "logResources" })
+                {
+                    var f = dp.GetType().GetField(n, Any);
+                    if (f != null && f.FieldType == typeof(bool)) { f.SetValue(dp, on); set.Add(n); continue; }
+                    var pr = dp.GetType().GetProperty(n, Any);
+                    if (pr != null && pr.PropertyType == typeof(bool) && pr.CanWrite) { pr.SetValue(dp, on); set.Add(n); }
+                }
+                if (dp.GetType().IsValueType) { if (dpf != null) dpf.SetValue(rg, dp); else dpp?.SetValue(rg, dp); }
+                return $"RenderGraph logging {(on ? "on" : "off")}: {string.Join(", ", set)}";
+            }
+            catch (Exception e) { return "RenderGraph logging not available: " + e.Message; }
+        }
+
+        /// <summary>3.8.4: the game's URP asset and renderer settings (every bool, number, and enum field), for the census</summary>
+        static string UrpSettings()
+        {
+            const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+            var sb = new StringBuilder();
+            void Dump(string tag, object o)
+            {
+                if (o == null) return;
+                foreach (var f in o.GetType().GetFields(Any))
+                {
+                    var t = f.FieldType;
+                    if (!(t.IsPrimitive || t.IsEnum)) continue;
+                    object v; try { v = f.GetValue(o); } catch (Exception) { continue; }
+                    sb.Append($"{tag}.{f.Name}={v}; ");
+                }
+            }
+            var asset = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
+            Dump("asset", asset);
+            if (asset != null)
+            {
+                var rdl = typeof(UniversalRenderPipelineAsset).GetField("m_RendererDataList", Any)?.GetValue(asset) as ScriptableRendererData[];
+                if (rdl != null) for (int i = 0; i < rdl.Length; i++) Dump("renderer" + i, rdl[i]);
+            }
+            return sb.ToString();
+        }
+
+        static Color32[] ReadEye(RenderTexture rt)
+        {
+            var prev = RenderTexture.active;
+            var tex = new Texture2D(rt.width, rt.height, TextureFormat.RGBA32, false);
+            try
+            {
+                RenderTexture.active = rt;
+                tex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0, false);
+                tex.Apply(false);
+                return tex.GetPixels32();
+            }
+            finally { RenderTexture.active = prev; UnityEngine.Object.Destroy(tex); }
+        }
+
+        static void WritePixels(Color32[] px, int w, int h, string path)
+        {
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            try { tex.SetPixels32(px); tex.Apply(false); File.WriteAllBytes(path, tex.EncodeToPNG()); }
+            finally { UnityEngine.Object.Destroy(tex); }
         }
 
         static void SaveEye(RenderTexture rt, string path)
@@ -462,7 +795,9 @@ namespace Friendly45Range
             {
                 var sm = r.sharedMaterials; if (sm.Length > 1) multiMat++;
                 foreach (var m in sm) if (m != null) mats.Add(m);
-                if (r.shadowCastingMode != ShadowCastingMode.Off) casters++;
+                // the mod's casters: every renderer on its caster layers (it draws them by layer; Unity's own
+                // shadowCastingMode is off on the level's renderers, as the game's URP draws no shadows)
+                if ((F45ShadowFit.CasterMask & (1 << r.gameObject.layer)) != 0) casters++;
                 if ((r.renderingLayerMask & F45Shading.FoliageLayerBit) != 0) foliage++;
             }
             int srpCompatible = mats.Count(m => m.shader != null && m.shader.name == Materials.ShaderName);
@@ -522,6 +857,7 @@ namespace Friendly45Range
             J("particle_systems", ps.Length.ToString(Inv)); J("particle_systems_alive", ps.Count(p => p.IsAlive(false)).ToString(Inv));
             var aus = FindObjectsByType<AudioSource>(FindObjectsSortMode.None);
             J("audio_sources_enabled", aus.Count(a => a.isActiveAndEnabled).ToString(Inv)); J("audio_sources_playing", aus.Count(a => a.isPlaying).ToString(Inv));
+            J("urp_settings", Q(UrpSettings()));
             J("lights", FindObjectsByType<Light>(FindObjectsSortMode.None).Count(l => l.isActiveAndEnabled).ToString(Inv), true);
             j.Append("}\n");
             log.Append($"load: level up {levelUpSeconds:F1} s (build {st.BuildSeconds:F1}, cache read {st.CacheReadSeconds:F1}, navmesh {st.NavMeshSeconds:F1}); " +

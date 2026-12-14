@@ -506,6 +506,15 @@ namespace Friendly45Range
         internal static int NormalMode;
         /// <summary>self-test only (3.7): the foliage normals are not drawn, for the comparison picture</summary>
         internal static bool FoliageNormalsOff;
+        /// <summary>benchmark only (3.8): the shadow map's caster draws are skipped (the map keeps its last content), to
+        /// split the shadows' cost into the map and the rest</summary>
+        internal static bool SkipCasterDraws;
+        /// <summary>benchmark only (3.8.2): the resolve is not drawn (the depth texture, the map, and the foliage normals still
+        /// are), to measure the resolve alone</summary>
+        internal static bool SkipResolve;
+
+        /// <summary>3.8: the casters sorted by material (false: 3.7's unsorted order, for the before/after comparison)</summary>
+        internal static bool SortCasters = true;
         internal static int FoliageNormalDraws, FoliageNormalExecuted, FoliageNormalUnbound;
         internal static readonly ProfilingSampler samplerNormals = new ProfilingSampler("F45 foliage normals");
 
@@ -559,14 +568,18 @@ namespace Friendly45Range
             TextureHandle map = shadows && shadowHandle != null ? rg.ImportTexture(shadowHandle) : TextureHandle.nullHandle;
 
             // 1. the sun's shadow map (when this camera made the fit of this frame)
-            if (shadows && drawMap && map.IsValid() && F45ShadowFit.Valid)
+            if (shadows && drawMap && map.IsValid() && F45ShadowFit.Valid && !SkipCasterDraws)
             {
                 using (var b = rg.AddRasterRenderPass<MapData>("F45 sun shadow map", out var d, samplerMap))
                 {
                     b.SetRenderAttachmentDepth(map, AccessFlags.Write);
                     d.count = F45ShadowFit.Count;
                     d.lightDir = F45ShadowFit.LightDir;
-                    var sorting = new SortingSettings(cam.camera) { criteria = SortingCriteria.None };
+                    // 3.8: sorted by material and shader (OptimizeStateChanges, in CommonOpaque), so consecutive draws share
+                    // their material binding: 3.7's unsorted list cost a SetPass call per draw (about 1,200 a frame on High).
+                    // The map is the same: depth only, written with LEqual and no blending, so the order of the draws
+                    // cannot change any texel
+                    var sorting = new SortingSettings(cam.camera) { criteria = SortCasters ? SortingCriteria.CommonOpaque : SortingCriteria.None };
                     var ds = new DrawingSettings(F45ShadowFit.DepthOnly, sorting)
                     {
                         overrideShader = F45Shading.CasterShader, overrideShaderPassIndex = 0, perObjectData = PerObjectData.None,
@@ -684,6 +697,7 @@ namespace Friendly45Range
                 mpbResolve.SetVectorArray(idSpheres, F45ShadowFit.Spheres);
                 mpbResolve.SetVector(idTexel, new Vector4(1f / shadowRT.width, 1f / shadowRT.height, 10f / F45Shading.Distance, -9f));
             }
+            if (SkipResolve) return;
             using (var b = rg.AddRasterRenderPass<DrawData>("F45 shadow and AO resolve", out var d, samplerResolve))
             {
                 b.SetRenderAttachment(res.activeColorTexture, 0, AccessFlags.ReadWrite);

@@ -56,6 +56,8 @@ namespace Friendly45Range
         internal static readonly string[] TextureNames = { "Full Res", "Half Res", "Quarter Res", "Eighth Res" };
         internal static readonly string[] AoNames = { "Off", "On" };
         internal static readonly string[] PostNames = { "H3VR2", "H3VR" };
+        /// <summary>3.8: the level without sun shadows (H3VR's Low, Potato, and Turbo Potato; only Turbo Potato is listed)</summary>
+        internal const string ShadowOffName = "Turbo Potato";
         internal const string DefaultShadow = "High", DefaultTexture = "Full Res", DefaultPost = "H3VR";
 
         internal static ConfigEntry<string> CfgShadow, CfgTexture, CfgPost;
