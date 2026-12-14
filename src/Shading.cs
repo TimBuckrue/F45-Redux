@@ -123,6 +123,7 @@ namespace Friendly45Range
 
         // counters for the self-test and the log
         internal static int ShadowMapRenders, ResolveDraws, AoDraws, CamerasSkipped;
+        static bool aoNightNoted;
         internal static string LastError, LastCameraInfo = "", StereoNote = "";
         static readonly HashSet<int> loggedCameras = new HashSet<int>();
 
@@ -134,11 +135,20 @@ namespace Friendly45Range
             bool night = b != null && b.Variant == "night";
             sun = RenderSettings.sun;
             bool wantShadows = b != null && sh.On && ShadowsAvailable && sun != null && sun.type == LightType.Directional && (!night || F45Graphics.NightShadows);
-            bool wantAo = b != null && F45Graphics.Ao && AoAvailable;
+            // 3.8.6: no AO by night. H3VR's night is lit only by the Vendo's lamp (range 5.5 m) over an ambient of about
+            // 0.004, so the occlusion has almost nothing to darken: at the lamp's pool, with it on, the mean change was
+            // 0.00/255 and no pixel changed by more than 4/255, while its passes (and the depth copy and resolve they bring
+            // in) cost 0.55 ms. The option stays, for the day level
+            bool wantAo = b != null && F45Graphics.Ao && AoAvailable && !night;
+            if (b != null && F45Graphics.Ao && AoAvailable && night && !aoNightNoted)
+            {
+                aoNightNoted = true;
+                Plugin.Log.LogInfo("[Friendly45] ambient occlusion is not drawn by night: the night has no light for it to darken (the setting applies to the day level)");
+            }
             if (!wantShadows && !wantAo)
             {
                 Stop("nothing to draw");
-                Status = sh.On && !ShadowsAvailable || F45Graphics.Ao && !AoAvailable ? "off: " + BundleState
+                Status = sh.On && !ShadowsAvailable || F45Graphics.Ao && !AoAvailable && !night ? "off: " + BundleState
                        : night && sh.On && !F45Graphics.NightShadows ? "off (night: H3VR's night has no sun shadows; Lighting.NightMoonShadows)" : "off";
                 return Status;
             }

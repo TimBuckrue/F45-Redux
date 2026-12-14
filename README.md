@@ -65,7 +65,7 @@ To remove the mod, delete the `Friendly45Range` folder. Your saves are untouched
 | Debug.FlatNormalMaps | true | Surfaces without a normal map of their own get a flat one so they are lit like the rest (off: the old, darker far ground, for comparison). |
 | Friendly 45 Settings.ShadowQuality | High | Shadows in these levels, by H3VR's level names: Ultra (4 cascades, 320 m), High (2 cascades, 160 m), Medium (1 cascade, 80 m), Turbo Potato (no shadows). H3VR's Low and Potato also have no shadows; a config holding them reads as Turbo Potato. |
 | Friendly 45 Settings.TextureQuality | Full Res | Full Res, Half Res, Quarter Res, or Eighth Res for this mod's own textures. The game's own textures are not affected. |
-| Friendly 45 Settings.AmbientOcclusion | false | H3VR's "SSAO (CRAZY EXPENSIVE)" in these levels. |
+| Friendly 45 Settings.AmbientOcclusion | false | H3VR's "SSAO (CRAZY EXPENSIVE)" in Friendly 45. Not drawn in Spooky 45, where the night gives it nothing visible to darken. |
 | Friendly 45 Settings.PostProcessing | H3VR | `H3VR`: H3VR's own color grading and bloom in these levels. `H3VR2`: the game's own picture. |
 | Lighting.NightMoonShadows | false | Lets the night level's moon cast shadows (only with `NightMoon` above 0). H3VR's night has none from its sky, so it is off. |
 | Debug.ShadowDepthBiasTexels, ShadowNormalBiasTexels | 2.5, 1.5 | How far shadows are pushed off the surfaces that cast them. Raise them if you see striped "acne" on sunlit ground; lower them if shadows look detached from their objects. |
@@ -94,7 +94,8 @@ takes them. The grips are built into the mod.
   darker than in H3VR, and the sun's highlights a little stronger. The night level has no moon shadows unless you turn
   them on.
 - **Ambient occlusion** is the mod's own effect with H3VR's settings, not H3VR's exact one (H3VR's code cannot be
-  shipped). Like H3VR's, it darkens corners and contact areas as a whole. Distant hills get less of it.
+  shipped). Like H3VR's, it darkens corners and contact areas as a whole. Distant hills get less of it. It is not
+  drawn at night: the only light there is the Vendo's lamp, and it made no visible difference while costing frame time.
 - **Steel targets** are lit as painted steel (non-metallic, H3VR's own colors and roughness). As metal they relied on
   reflections that do not reach H3VR2's shader in this level, and rendered black.
 - **Simpler foliage.** No wind sway or leaf translucency; leaves are alpha-tested and two-sided.

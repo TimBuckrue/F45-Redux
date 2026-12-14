@@ -153,7 +153,9 @@ namespace Friendly45Range
                             sum += d; if (d > 4f) big++;
                             // 3.8.5: in a dark (night) picture a real step is small in absolute terms: also counted, the
                             // lit pixels (8/255 or more) whose level changes by at least 5 % of itself
-                            if (Math.Max(l0, l1) >= 8f) { lit++; if (d >= Math.Max(1f, 0.05f * Math.Max(l0, l1))) litChanged++; }
+                            // 3.8.6: a visible change: at least 2/255 and at least 5 % of the pixel's level (3.8.5 let 1/255 count,
+                            // and the night's AO passed on 0.63 % of the lit pixels with no visible change)
+                            if (Math.Max(l0, l1) >= 8f) { lit++; if (d >= Math.Max(2f, 0.05f * Math.Max(l0, l1))) litChanged++; }
                         }
                         steps.Add((row, prevName, name, sum / Math.Max(1, n), (double)big / Math.Max(1, n), lit > 0 ? (double)litChanged / lit : 0));
                     }
@@ -199,7 +201,8 @@ namespace Friendly45Range
                         texMem.Add($"{n} {Texture.currentTextureMemory / 1048576} MB (the level's own {LevelTextureBytes(b) / 1048576} MB)");
                     }
                     F45Graphics.CfgTexture.Value = tv0;
-                    if (F45Shading.AoAvailable)
+                    // 3.8.6: by night AO is not drawn (AutotestShading checks that), so its row is not compared there
+                    if (F45Shading.AoAvailable && !night)
                     {
                         F45Graphics.CfgAo.Value = false; for (int k = 0; k < 6; k++) yield return null;
                         yield return StartCoroutine(ShotLit("ao_Off"));
@@ -237,10 +240,10 @@ namespace Friendly45Range
                 // a step is real when the mean luma difference is at least 0.05/255 or 0.1 % of the pixels change by more than 4/255
                 bool allReal = steps.Count > 0 && steps.All(x => x.mad >= 0.05 || x.frac >= 0.001 || x.litFrac >= 0.005);
                 Check("every value of the graphics settings is a real step (its picture differs from its neighbor's)", allReal,
-                      string.Join("; ", steps.Select(x => $"{x.row} {x.a} -> {x.bName}: mean {x.mad:F2}/255, {x.frac * 100:F2} % of pixels over 4/255, {x.litFrac * 100:F2} % of the lit pixels by 5 % or more")) +
-                      $"; AO and Post Processing shot {(night && b.Vendo != null ? "at the Vendo and its lamp's pool (the night's light)" : "from 60 m above the range")}, with what moves by itself left out" +
+                      string.Join("; ", steps.Select(x => $"{x.row} {x.a} -> {x.bName}: mean {x.mad:F2}/255, {x.frac * 100:F2} % of pixels over 4/255, {x.litFrac * 100:F2} % of the lit pixels by 2/255 and 5 % or more")) +
+                      $"; {(night ? "Ambient Occlusion not compared by night (not drawn: no visible effect); Post Processing" : "AO and Post Processing")} shot {(night && b.Vendo != null ? "at the Vendo and its lamp's pool (the night's light)" : "from 60 m above the range")}, with what moves by itself left out" +
                       $"{(night ? "; Shadow Quality not compared by night (no sun shadows at any level, as in H3VR)" : "")}; texture memory (all textures loaded): {string.Join(", ", texMem)}; config entries no longer read, removed this session: {Plugin.OrphansRemoved}" +
-                      $"{(F45Graphics.ShadowMappedFrom != null ? $"; the config's Shadow Quality '{F45Graphics.ShadowMappedFrom}' was read as Turbo Potato" : "")} (pass: every step at least 0.05/255 mean, or 0.1 % of pixels over 4/255, or 0.5 % of the lit pixels by 5 % or more)");
+                      $"{(F45Graphics.ShadowMappedFrom != null ? $"; the config's Shadow Quality '{F45Graphics.ShadowMappedFrom}' was read as Turbo Potato" : "")} (pass: every step at least 0.05/255 mean, or 0.1 % of pixels over 4/255, or 0.5 % of the lit pixels by 2/255 and 5 % or more)");
             }
             // shadows, SSAO, and post-processing are exercised in their own stage (AutotestShading.cs)
             Log("shadows and SSAO: shader bundle " + F45Shading.BundleState);

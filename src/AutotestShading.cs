@@ -786,7 +786,10 @@ namespace Friendly45Range
                     yield return StartCoroutine(SetGraphics(F45Graphics.ShadowOffName, true, p0, 8));
                     int ao1 = F45Shading.AoDraws;
                     yield return StartCoroutine(SetGraphics(F45Graphics.ShadowOffName, false, p0));
-                    Check("ambient occlusion draws at night (its darkening is measured by day)", ao1 > ao0, $"AO passes drawn in 8 frames with it on: {ao1 - ao0}");
+                    // 3.8.6: by night AO is not drawn at all (no visible effect: 3.8.5 measured 0.00/255 mean at the lamp, no
+                    // pixel over 4/255, for 0.55 ms); the option stays for the day level
+                    Check("ambient occlusion not drawn by night (nothing for it to darken; the option applies to the day level)", ao1 == ao0 && !F45Shading.AoOn,
+                          $"AO passes drawn in 8 frames with the option on: {ao1 - ao0}; shading: {F45Shading.Status}");
                 }
                 else if (F45Shading.AoAvailable)
                 {
@@ -874,7 +877,7 @@ namespace Friendly45Range
                     else Check("ambient occlusion darkens a crevice and not open ground", false, mat == null ? "no level material for the test box" : "no open spot for the box and its readings in up to 8 probed areas (see the 'AO probe' lines)");
                 }
 
-                Check("shading drew without errors", F45Shading.LastError == null && (F45Shading.ResolveDraws > 0 || !(shadowsHere || F45Shading.AoAvailable)),
+                Check("shading drew without errors", F45Shading.LastError == null && (F45Shading.ResolveDraws > 0 || !(shadowsHere || (F45Shading.AoAvailable && !night))),
                       $"shadow maps drawn {F45Shading.ShadowMapRenders}, resolves {F45Shading.ResolveDraws}, AO {F45Shading.AoDraws}, cameras skipped {F45Shading.CamerasSkipped}; last error {F45Shading.LastError ?? "none"}; {F45Shading.LastCameraInfo}; {F45Shading.StereoNote}");
             }
             finally

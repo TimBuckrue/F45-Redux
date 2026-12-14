@@ -2463,3 +2463,19 @@ of its pixels above 0), so neither showed a difference. The night is lit only ne
   level.
 - The texture memory line now gives the level's own textures as they are at each value (each mip level's size for its
   format). 3.8.4 printed the build-time total in every row.
+
+### 3.8.6: no AO by night
+- 3.8.5's night check, shot at the Vendo and its lamp's pool (the night's only light), measured AO on against off at
+  0.00/255 mean change, no pixel over 4/255, and 0.63 % of the lit pixels changing by 5 % (all by 1/255). AO's passes,
+  with the depth copy and resolve that only AO brings in by night, cost 0.55 ms.
+- H3VR's night scene has the same AO volume as its day (Post_AO_Default, off unless the option is on) and the same
+  forward rendering, where AO multiplies all the light. Its night is lit by one spot light (range 5.5 m) over an ambient
+  of about 0.004. There is no reason to expect H3VR's AO to show more there. Ours is the same effect, measured right by
+  day (check: crevice 0.81, open ground 1.00), so ours is not too weak near the lamp: the darkness leaves nothing to
+  darken.
+- So by night the AO passes are skipped. The option stays and works in the day level. The log says once that AO is not
+  drawn by night.
+- The self-test checks that nothing is drawn by night, and the settings-step check no longer compares the AO row by
+  night.
+- That check's third criterion (dark pictures) now counts only visible changes: at least 2/255 and at least 5 % of the
+  pixel's level, on 0.5 % of the lit pixels.
