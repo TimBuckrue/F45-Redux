@@ -5,6 +5,10 @@ as rebuilt for PC by RETUBED. Both levels appear in the Hub's sandbox panel next
 thumbnails H3VR's main menu uses for them. H3VR's item spawner kiosk is replaced by H3VR2's Vendo, standing where the
 kiosk stood. You leave a level through the pause menu's **Return To Hub**.
 
+<p align="center">
+  <img src="docs/media/friendly45-comparison.webp" alt="The Friendly 45 Range in H3VR and in this mod, compared" width="720">
+</p>
+
 The mod contains no H3VR or H3VR2 content. Its extractor converts the level from **your own H3VR install** into a
 cache on your PC. That cache is H3VR's content: keep it to yourself and do not share it.
 
