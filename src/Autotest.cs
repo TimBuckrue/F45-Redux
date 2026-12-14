@@ -43,6 +43,7 @@ namespace Friendly45Range
             if (_variant != "day" && _variant != "night" && _variant != "indoor") _variant = "day";
             _out = Arg("-f45-autotest-out") ?? Path.Combine(Paths.BepInExRootPath, "f45_autotest");
             _return = Array.IndexOf(a, "-f45-autotest-return") >= 0;
+            ReadBenchArgs();
             // the player keeps running when the window loses focus (someone else using the PC): the self-test only
             Application.runInBackground = true;
             var go = new GameObject("Friendly45 autotest");
@@ -187,7 +188,15 @@ namespace Friendly45Range
             var b = LevelBuilder.Current;
             var st = b.Stats;
             yield return new WaitForSecondsRealtime(3f);
-            Log($"level up {Time.realtimeSinceStartup - tl:F1} s after the transition began (build {st.BuildSeconds:F1} s, cache read {st.CacheReadSeconds:F1} s, {st.CacheBytes / 1048576} MB)");
+            double levelUp = Time.realtimeSinceStartup - tl;
+            Log($"level up {levelUp:F1} s after the transition began (build {st.BuildSeconds:F1} s, cache read {st.CacheReadSeconds:F1} s, {st.CacheBytes / 1048576} MB)");
+            if (_bench)
+            {
+                // 3.8: the benchmark alone (AutotestBench.cs)
+                Stage("benchmark", 3600f);
+                yield return StartCoroutine(Guard("benchmark", Benchmark(b, levelUp)));
+            }
+            else {
             Stage("level checks");
             LevelChecks(b, st);
             Stage("frame time");
@@ -215,6 +224,12 @@ namespace Friendly45Range
             yield return StartCoroutine(Guard("settings and fog checks", SettingsChecks(b)));
             Stage("shadows, AO, and post-processing", 300f);
             yield return StartCoroutine(Guard("shadows, AO, and post-processing", ShadingChecks(b)));
+            if (_benchAlso)
+            {
+                Stage("benchmark", 3600f);
+                yield return StartCoroutine(Guard("benchmark", Benchmark(b, levelUp)));
+            }
+            }
             Summary();
 
             if (!_return) { finished = true; yield break; }

@@ -18,6 +18,7 @@ float4 _F45RayY;       // xyz: world ray change per unit of ndc.y
 float4 _F45Screen;     // x, y: depth texture size in pixels; z, w: 1 / size
 float4 _F45ZParams;    // x, y: 1 / eyeDepth = x * raw + y; z: ndc.y sign; w: raw depth of the far plane (cleared value)
 float4 _F45NormalMode; // x: 0 normal; 1: 3.1's pixel normals everywhere; 2: mark the pixels that fall back to them; 3: world up everywhere (self-test pictures)
+                       // y: 1 when the foliage's mesh normals are in _F45FoliageN (F45Resolve, 3.7)
 static bool g_F45Fallback = false;   // set by F45Normal: this pixel's normal is 3.1's pixel normal
 
 struct F45V

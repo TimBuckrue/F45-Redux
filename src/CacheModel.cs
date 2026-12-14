@@ -266,6 +266,7 @@ namespace Friendly45Range
         public float[] detailSt;
         public float detailScale = 2f;
         public bool detailUV1;
+        public bool specOff;                  // 3.7: H3VR's material had _SPECULARHIGHLIGHTS_OFF and _GLOSSYREFLECTIONS_OFF
     }
 
     public class MeshInfo

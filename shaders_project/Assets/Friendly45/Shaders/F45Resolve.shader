@@ -37,6 +37,7 @@ Shader "Hidden/Friendly45/Resolve"
             TEXTURE2D_SHADOW(_F45ShadowMap);
             SAMPLER_CMP(sampler_F45ShadowMap);
             TEXTURE2D_FLOAT(_F45AoTex);
+            TEXTURE2D_FLOAT(_F45FoliageN);   // 3.7: the foliage's mesh normals (rgb) and eye depth (a), F45Normals.shader
 
             float4x4 _F45WorldToShadow[4];   // per cascade: world -> (atlas u, atlas v, depth in the map's convention)
             float4 _F45Spheres[4];           // per cascade: xyz center, w radius squared
@@ -160,6 +161,13 @@ Shader "Hidden/Friendly45/Resolve"
                 float z = F45EyeDepth(raw);
                 float3 rel = F45ViewRay(pix) * z;
                 float3 n = F45Normal(p, rel, z);
+                // 3.7: on foliage, the normal the game lit it with (its mesh normal, as drawn into _F45FoliageN), where that
+                // target holds the surface the camera sees at this pixel (its eye depth within 3 % or 5 cm of the camera's)
+                [branch] if (_F45NormalMode.y > 0.5 && _F45NormalMode.x < 0.5)
+                {
+                    float4 fn = LOAD_TEXTURE2D(_F45FoliageN, p);
+                    if (fn.w > 0.0 && abs(fn.w - z) < max(0.05, 0.03 * z) && dot(fn.xyz, fn.xyz) > 0.25) n = normalize(fn.xyz);
+                }
                 // self-test (mode 2): the pixels whose normal fell back to 3.1's pixel normal show magenta
                 if (abs(_F45NormalMode.x - 2.0) < 0.5 && g_F45Fallback) return float3(1.0, 0.0, 1.0);
                 float3 w = _F45Eye.xyz + rel;

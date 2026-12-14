@@ -7,7 +7,8 @@
 // H3VR's own values (notes\DESIGN.md, Revision 3.0; read from H3VR's globalgamemanagers, FistVR.GM.RefreshQuality,
 // FistVR.PerformanceOptions, OptionsScreen_Quality and the Friendly 45 scenes' post-processing profiles):
 //   Shadow Quality   = H3VR's "Select Level" (its developer note: the level "primarily effects lighting quality ...
-//                      shadow distance, and shadow quality"): Ultra, High, Medium, Low, Potato, Turbo Potato; default
+//                      shadow distance, and shadow quality"): Ultra, High, Medium, Turbo Potato (3.8: H3VR's Low and
+//                      Potato, also without shadows, were the same as Turbo Potato here and are no longer listed); default
 //                      High. Shadow values per level after RefreshQuality (cascade splits forced to 0.0159/0.173/0.42,
 //                      two-cascade split 0.1): see ShadowLevels.
 //   Texture Quality  = Unity's masterTextureLimit (Full Res, Half Res, Quarter Res, Eighth Res). H3VR has no row for it;
@@ -40,10 +41,15 @@ namespace Friendly45Range
             new ShadowLevel { Name = "Ultra", On = true, Resolution = "High", MapSize = 2048, Cascades = 4, Distance = 320f },
             new ShadowLevel { Name = "High", On = true, Resolution = "High", MapSize = 2048, Cascades = 2, Distance = 160f },
             new ShadowLevel { Name = "Medium", On = true, Resolution = "Medium", MapSize = 1024, Cascades = 1, Distance = 80f },
-            new ShadowLevel { Name = "Low", On = false, Resolution = "Low", MapSize = 512, Cascades = 1, Distance = 0f },
-            new ShadowLevel { Name = "Potato", On = false, Resolution = "Low", MapSize = 512, Cascades = 1, Distance = 0f },
+            // 3.8: H3VR's Low and Potato are gone from the list: in H3VR they also have no real-time shadows, and in this
+            // mod they drew exactly what Turbo Potato draws (no shadows; nothing else follows the level), so they were the
+            // same picture at the same cost. Turbo Potato stays as the bottom step; a config holding Low or Potato reads as it
             new ShadowLevel { Name = "Turbo Potato", On = false, Resolution = "Low", MapSize = 512, Cascades = 1, Distance = 0f },
         };
+
+        /// <summary>3.8: values no longer offered and the one each becomes (the same effect)</summary>
+        internal static readonly Dictionary<string, string> RemovedShadowNames = new Dictionary<string, string> { { "Low", "Turbo Potato" }, { "Potato", "Turbo Potato" } };
+        internal static string ShadowMappedFrom;
         internal static readonly Vector3 Cascade4Split = new Vector3(0.0159f, 0.173f, 0.42f);
         internal const float Cascade2Split = 0.1f;
         internal static readonly string[] ShadowNames = Array.ConvertAll(ShadowLevels, l => l.Name);
@@ -58,9 +64,18 @@ namespace Friendly45Range
 
         internal static void Bind(ConfigFile c)
         {
+            // 3.8: a config still holding a removed value (Low, Potato) gets the value with the same effect, not the list's
+            // first entry (BepInEx's AcceptableValueList would turn an unknown value into "Ultra")
+            string rawShadow = RawValue(c, "Friendly 45 Settings", "ShadowQuality");
             CfgShadow = c.Bind("Friendly 45 Settings", "ShadowQuality", DefaultShadow,
-                new ConfigDescription("H3VR's quality level for these levels' shadows (H3VR's 'Select Level' names and values; default High, as H3VR). Also on the 'Friendly 45' page of the in-game Configure app.",
+                new ConfigDescription("Shadows in these levels: Ultra (4 cascades, 320 m), High (2 cascades, 160 m; H3VR's default), Medium (1 cascade, 80 m), Turbo Potato (none). H3VR's names; its Low and Potato also had no shadows and read as Turbo Potato. Also on the 'Friendly 45' page of the in-game Configure app.",
                     new AcceptableValueList<string>(ShadowNames)));
+            if (rawShadow != null && RemovedShadowNames.TryGetValue(rawShadow, out var mapped))
+            {
+                CfgShadow.Value = mapped;
+                ShadowMappedFrom = rawShadow;
+                Plugin.Log.LogInfo($"[Friendly45] config: Shadow Quality '{rawShadow}' is no longer offered (it drew no shadows, the same as '{mapped}'): now '{mapped}'.");
+            }
             CfgTexture = c.Bind("Friendly 45 Settings", "TextureQuality", DefaultTexture,
                 new ConfigDescription("Resolution of this mod's own textures (Unity's texture quality names; H3VR uses Full Res at every level). The game's own textures are not affected.",
                     new AcceptableValueList<string>(TextureNames)));
@@ -80,6 +95,26 @@ namespace Friendly45Range
             CfgAo.SettingChanged += (s, e) => Changed("Ambient Occlusion");
             CfgPost.SettingChanged += (s, e) => Changed("Post Processing");
             CfgNightShadows.SettingChanged += (s, e) => Changed("Night moon shadows");
+        }
+
+        /// <summary>a key's value as written in the config file (null when absent), read before BepInEx clamps it</summary>
+        static string RawValue(ConfigFile c, string section, string key)
+        {
+            try
+            {
+                string path = c.ConfigFilePath;
+                if (string.IsNullOrEmpty(path) || !System.IO.File.Exists(path)) return null;
+                string sec = "";
+                foreach (var raw in System.IO.File.ReadAllLines(path))
+                {
+                    var line = raw.Trim();
+                    if (line.StartsWith("[") && line.EndsWith("]")) { sec = line.Substring(1, line.Length - 2).Trim(); continue; }
+                    if (sec != section || line.StartsWith("#") || !line.Contains("=")) continue;
+                    if (line.Substring(0, line.IndexOf('=')).Trim() == key) return line.Substring(line.IndexOf('=') + 1).Trim();
+                }
+            }
+            catch (Exception) { }
+            return null;
         }
 
         internal static int ShadowIndex => Math.Max(0, Array.IndexOf(ShadowNames, CfgShadow?.Value ?? DefaultShadow));

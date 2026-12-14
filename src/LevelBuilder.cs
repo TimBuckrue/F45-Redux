@@ -219,6 +219,7 @@ namespace Friendly45Range
             CacheFiles.Release();
             Stats.BuildSeconds = total.Elapsed.TotalSeconds;
             Built = true;
+            try { TagFoliage(); } catch (Exception e) { Plugin.Log.LogWarning("[Friendly45] tagging the foliage: " + e.Message); }
             try { F45Graphics.Apply(this, Variant + " level built"); } catch (Exception e) { Plugin.Log.LogError("[Friendly45] settings: " + e); }
             Plugin.Log.LogInfo($"[Friendly45] {Variant}: built in {Stats.BuildSeconds:F1} s: {Stats.Renderers} renderers, " +
                                $"{Stats.Triangles:N0} triangles, {Stats.Materials} materials ({Stats.MaterialFallbacks} fallback), " +
@@ -733,6 +734,28 @@ namespace Friendly45Range
                 Moon = moon;
                 Stats.Lights++;
             }
+        }
+
+        internal int FoliageRenderers;
+
+        /// <summary>3.7: the level's foliage (every renderer with an alpha-tested material that is not one of the ground's
+        /// blend layers: the trees' needle and leaf cards, the plants, grass) gets the foliage rendering layer bit, so the
+        /// shading draws its mesh normals for the resolve (F45Normals.shader). URP's rendering layers (light layers) are off
+        /// in the game, so the bit changes nothing else</summary>
+        void TagFoliage()
+        {
+            FoliageRenderers = 0;
+            foreach (var r in GetComponentsInChildren<Renderer>(true))
+            {
+                if (r == null || r is ParticleSystemRenderer) continue;
+                bool fol = false;
+                foreach (var m in r.sharedMaterials)
+                    if (m != null && m.IsKeywordEnabled("_ALPHATEST_ON") && !m.name.Contains("_layer") && !m.name.Contains("_mix")) { fol = true; break; }
+                if (!fol) continue;
+                r.renderingLayerMask |= F45Shading.FoliageLayerBit;
+                FoliageRenderers++;
+            }
+            Plugin.Log.LogInfo($"[Friendly45] {FoliageRenderers} foliage renderer(s) tagged for the shading's foliage normals");
         }
 
         internal const float MoonElevation = 35f, MoonYaw = 15f;

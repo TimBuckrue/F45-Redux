@@ -40,6 +40,7 @@ namespace Friendly45.EditorTools
             { "Hidden/Friendly45/Resolve", Combos(new[] { "", "F45_CASCADES2", "F45_CASCADES4" }, new[] { "", "F45_NOSHADOWS" }, new[] { "", "F45_AO" }) },
             { "Hidden/Friendly45/AmbientOcclusion", new[] { new string[0] } },
             { "Hidden/Friendly45/Grade", new[] { new string[0] } },
+            { "Hidden/Friendly45/Normals", new[] { new string[0] } },
         };
 
         /// <summary>sees every variant list after all other strippers (largest callback order): round 1 lost the caster's

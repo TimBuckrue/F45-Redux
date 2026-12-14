@@ -173,6 +173,87 @@ namespace Friendly45Range
 
         struct BandResult { public int shadowed, real, ground, foliage, silhouette, shadowDetail; public byte[] mask; }
 
+        struct FoliageShadowResult { public int shadowed, sunlit, leftNew, leftOld, darkLeft; public double meanNew, meanOld, meanUp, reference; }
+
+        static float Lum(Color32 c) => 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
+
+        /// <summary>3.7: the foliage's pixels that the sun's shadow covers (the world-up control at most 0.6 x the shadows-off
+        /// picture: that picture darkens every pixel by its shadow map reading alone) and that the game lit with the sun
+        /// (3.7.1: in the shadows-off picture at least 0.75 x the median of the foliage the control finds in sunlight). A needle
+        /// the game lit from the side away from the sun is dark already, and the shadow rightly leaves it so (3.7.0's run:
+        /// the mesh normals' "left at full brightness" pixels had a median of 72/255 against 143 for the darkened ones), so
+        /// only the sunlit ones count: how many each resolve leaves at full brightness (at least 0.97 x shadows off), and the
+        /// mean ratios on them</summary>
+        static FoliageShadowResult FoliageSelfShadow(Color32[] off, Color32[] up, Color32[] now, Color32[] old, bool[] foliage)
+        {
+            var r = new FoliageShadowResult();
+            if (off == null || up == null || now == null || old == null || foliage == null) return r;
+            int n = Math.Min(Math.Min(off.Length, up.Length), Math.Min(Math.Min(now.Length, old.Length), foliage.Length));
+            var lit = new List<float>();
+            for (int i = 0; i < n; i++)
+            {
+                if (!foliage[i]) continue;
+                float lo = Lum(off[i]);
+                if (lo >= 20f && Lum(up[i]) / lo >= 0.9f) lit.Add(lo);
+            }
+            if (lit.Count < 200) return r;
+            lit.Sort();
+            r.reference = lit[lit.Count / 2];
+            float floor = 0.75f * (float)r.reference;
+            double sn = 0, so = 0, su = 0;
+            for (int i = 0; i < n; i++)
+            {
+                if (!foliage[i]) continue;
+                float lo = Lum(off[i]);
+                if (lo < 20f) continue;
+                float ru = Lum(up[i]) / lo;
+                if (ru >= 0.6f) continue;
+                r.shadowed++;
+                float rn = Lum(now[i]) / lo, ro = Lum(old[i]) / lo;
+                if (lo < floor) { if (rn >= 0.97f) r.darkLeft++; continue; }
+                r.sunlit++;
+                if (rn >= 0.97f) r.leftNew++;
+                if (ro >= 0.97f) r.leftOld++;
+                sn += Math.Min(rn, 1.5f); so += Math.Min(ro, 1.5f); su += ru;
+            }
+            if (r.sunlit > 0) { r.meanNew = sn / r.sunlit; r.meanOld = so / r.sunlit; r.meanUp = su / r.sunlit; }
+            return r;
+        }
+
+        // 3.7: the crowns in the post_h3vr picture (1600 x 900, rows from the top): left, middle, and right fir groups.
+        // H3VR's own screenshot of the level (graded) measured the same way: needle luma p10 37.6, p50 67.7, p90 144.1, so
+        // p50/p90 0.47 (0.54 with H3VR's color correction off); 3.6: p50/p90 0.76 (notes\DESIGN.md 3.7)
+        static readonly int[][] CrownBoxes = { new[] { 330, 150, 520, 480 }, new[] { 610, 140, 760, 420 }, new[] { 880, 170, 1000, 420 } };
+
+        /// <summary>3.7: luma percentiles (10, 25, 50, 75, 90) of the needle pixels (hue 82-165 degrees, saturation over 0.08,
+        /// no bright blue sky) inside the crown boxes; count in n</summary>
+        static double[] CrownLuma(Color32[] px, int W, int H, out int n)
+        {
+            var l = new List<float>();
+            n = 0;
+            if (px == null || px.Length < W * H) return null;
+            foreach (var bx in CrownBoxes)
+            {
+                int x0 = bx[0] * W / 1600, x1 = bx[2] * W / 1600, y0 = bx[1] * H / 900, y1 = bx[3] * H / 900;
+                for (int y = y0; y < y1; y++)
+                    for (int x = x0; x < x1; x++)
+                    {
+                        var c = px[(H - 1 - y) * W + x];
+                        float r = c.r, g = c.g, bl = c.b, mx = Math.Max(r, Math.Max(g, bl)), mn = Math.Min(r, Math.Min(g, bl)), d = mx - mn;
+                        if (d / Math.Max(mx, 1f) <= 0.08f || d < 1e-3f) continue;
+                        float hue = mx == g ? 60f * (bl - r) / d + 120f : mx == r ? (60f * (g - bl) / d + 360f) % 360f : 60f * (r - g) / d + 240f;
+                        if (hue < 82f || hue > 165f) continue;
+                        if (bl > g && (r + g + bl) / 3f > 120f) continue;
+                        l.Add(0.2126f * r + 0.7152f * g + 0.0722f * bl);
+                    }
+            }
+            n = l.Count;
+            if (n < 1000) return null;
+            l.Sort();
+            int cnt = n;
+            return new[] { 10, 25, 50, 75, 90 }.Select(q => (double)l[Math.Min(cnt - 1, (int)Math.Round(q / 100.0 * (cnt - 1)))]).ToArray();
+        }
+
         /// <summary>3.5: the band pixels sorted: on foliage (not counted), at an object's outline (the hit distance of the pixel
         /// rays 3 rows up and down is not smooth, or a ray misses: not counted), and the rest (counted; "ground" when the ray
         /// hits the level's ground). mask: 1 counted, 2 foliage, 3 outline</summary>
@@ -350,6 +431,22 @@ namespace Friendly45Range
                 Log("shading: bundle " + F45Shading.BundleState);
                 Log("shading: " + F45Shading.Status + "; post-processing: " + F45PostFx.Status);
 
+                // ---- 3.7: H3VR's terrain drawn without specular highlights and sky reflections (H3VR's own keywords)
+                {
+                    int grassBase = 0, grassOff = 0;
+                    var seen = new HashSet<Material>();
+                    foreach (var r in b.GetComponentsInChildren<Renderer>(true))
+                        foreach (var m in r.sharedMaterials)
+                        {
+                            if (m == null || !seen.Add(m) || !m.name.Contains("_layer0")) continue;
+                            grassBase++;
+                            if (m.IsKeywordEnabled("_SPECULARHIGHLIGHTS_OFF") && m.IsKeywordEnabled("_ENVIRONMENTREFLECTIONS_OFF")) grassOff++;
+                        }
+                    Check("H3VR's terrain without specular highlights or sky reflections, as H3VR drew it", grassBase > 0 && grassOff == grassBase && Materials.SpecOff > 0,
+                          $"ground base layers {grassOff} of {grassBase} with Footlong Standard's _SPECULARHIGHLIGHTS_OFF and _ENVIRONMENTREFLECTIONS_OFF; materials so made {Materials.SpecOff}, " +
+                          $"left with them (alpha-tested: no such variant in the game) {Materials.SpecOffSkipped} (H3VR: _SPECULARHIGHLIGHTS_OFF and _GLOSSYREFLECTIONS_OFF on its terrain)");
+                }
+
                 // ---- post-processing: H3VR2 vs H3VR, compared with H3VR's own thumbnail of this level
                 var from = sp + new Vector3(0f, 1.7f, 0f);
                 var to = sp + new Vector3(0f, 1.2f, 25f);
@@ -366,6 +463,18 @@ namespace Friendly45Range
                 var bloom = stack?.GetComponent<Bloom>();
                 yield return StartCoroutine(Picture(b, "post_h3vr", from, to, 70f));
                 var stH1 = lastStats;
+                var crown = CrownLuma(lastPixels, lastW, lastH, out int crownN);
+                // 3.7.1: the same view with 3.6's normals on the foliage, to show what the mesh normals change at this distance
+                double[] crownOld = null; int crownOldN = 0;
+                if (!night && F45Shading.ShadowsOn)
+                {
+                    var keepStats = lastStats; var keepPx = lastPixels;
+                    F45Pass.FoliageNormalsOff = true;
+                    try { yield return StartCoroutine(Picture(b, "post_h3vr_foliagedepthnormals", from, to, 70f)); }
+                    finally { F45Pass.FoliageNormalsOff = false; }
+                    crownOld = CrownLuma(lastPixels, lastW, lastH, out crownOldN);
+                    lastStats = keepStats; lastPixels = keepPx;
+                }
                 string thumbFile = Path.Combine(Plugin.CacheDir ?? ".", night ? "thumb_night.png" : "thumb_day.png");
                 string thumb = "no thumbnail";
                 PicStats stT = default;
@@ -398,6 +507,16 @@ namespace Friendly45Range
                 Log($"post-processing vs H3VR's own thumbnail ({Path.GetFileName(thumbFile)}: {thumb}): H3VR2 picture mean {(stH2.mean - stT.mean) * 255:+0.0;-0.0}/255, saturation {stH2.sat - stT.sat:+0.000;-0.000}, white point {(stH2.p99 - stT.p99) * 255:+0;-0}; " +
                     $"H3VR picture mean {(stH1.mean - stT.mean) * 255:+0.0;-0.0}/255, saturation {stH1.sat - stT.sat:+0.000;-0.000}, white point {(stH1.p99 - stT.p99) * 255:+0;-0} (a sanity measure only: different views)");
                 Log("post-processing volumes: " + F45PostFx.DescribeVolumes());
+                // 3.7: the crowns' light and dark structure against H3VR's screenshot (by day, with the sun's shadows on)
+                if (!night && F45Shading.ShadowsOn)
+                {
+                    double ratio = crown != null && crown[4] > 0 ? crown[2] / crown[4] : -1;
+                    Check("the trees' crowns as dark inside as in H3VR (lit and shadowed needles)", ratio >= 0.40 && ratio <= 0.58,
+                          crown == null ? $"too few needle pixels in the crown boxes ({crownN})" :
+                          $"post_h3vr crowns, {crownN} needle pixels: luma p10 {crown[0]:F1}, p25 {crown[1]:F1}, p50 {crown[2]:F1}, p75 {crown[3]:F1}, p90 {crown[4]:F1}; p50/p90 {ratio:F2} " +
+                          (crownOld != null ? $"; with 3.6's normals on the foliage (post_h3vr_foliagedepthnormals.png) p50 {crownOld[2]:F1}, p90 {crownOld[4]:F1}, p50/p90 {crownOld[2] / Math.Max(crownOld[4], 1):F2}" : "") +
+                          " (H3VR's screenshot 0.47, with its color correction off 0.54, measured on a near fir; these boxes hold farther firs against the sky; 3.6: 0.76; 3.7.0: 0.64; pass 0.40-0.58)");
+                }
 
                 // ---- the shader bundle
                 Check("shader bundle loaded and its shaders supported", F45Shading.ShadowsAvailable && F45Shading.AoAvailable, F45Shading.BundleState);
@@ -517,6 +636,7 @@ namespace Friendly45Range
                             }
                         }
                         var sbB = new System.Text.StringBuilder(); bool bandsOk = true; int viewsRead = 0;
+                        var foliageViews = new List<(string, FoliageShadowResult)>();
                         foreach (var (vname, vf, vt) in views)
                         {
                             yield return StartCoroutine(SetGraphics("Low", false, p0));
@@ -525,6 +645,11 @@ namespace Friendly45Range
                             yield return StartCoroutine(SetGraphics("High", false, p0));
                             yield return StartCoroutine(Picture(b, vname + "_high", vf, vt, 60f));
                             var pNew = lastPixels;
+                            // 3.7: the same with the foliage's mesh normals left out (3.6's resolve on the needles)
+                            F45Pass.FoliageNormalsOff = true;
+                            try { yield return StartCoroutine(Picture(b, vname + "_foliagedepthnormals", vf, vt, 60f)); }
+                            finally { F45Pass.FoliageNormalsOff = false; }
+                            var pFolOld = lastPixels;
                             F45Pass.NormalMode = 1;
                             try { yield return StartCoroutine(Picture(b, vname + "_pixelnormals", vf, vt, 60f)); }
                             finally { F45Pass.NormalMode = 0; }
@@ -558,6 +683,8 @@ namespace Friendly45Range
                             var pNoFol = lastPixels;
                             var foliage = FoliageMask(pOff, pNoFol, W, H);
                             var upBand = new bool[W * H]; Bands(pOff, pUp, W, H, upBand, null);
+                            var fsr = FoliageSelfShadow(pOff, pUp, pNew, pFolOld, foliage);
+                            if (fsr.sunlit >= 2000) foliageViews.Add((vname, fsr));
                             var rN = ClassifyBands(b, pOff, pNew, foliage, upBand, vp, W, H);
                             var rO = ClassifyBands(b, pOff, pOld, foliage, upBand, vp, W, H);
                             SaveBandMask(pNew, rN.mask, W, H, Path.Combine(_out, $"F45_{b.Variant}_{vname}_bands.png"));
@@ -578,6 +705,26 @@ namespace Friendly45Range
                         }
                         Check("no bright bands inside shadows close to the ground at a grazing angle", viewsRead > 0 && bandsOk,
                               sbB + "(pass: at most 0.4 % of the shadowed pixels off the foliage, and at most a quarter of 3.1's where those show bands)");
+                        // 3.7: the needles in the sun's shadow (the shadow map's, read through the world-up control) are darkened:
+                        // 3.6's depth-rebuilt normal left half of them at full brightness (it faced away from the sun)
+                        {
+                            var sbF = new System.Text.StringBuilder(); bool folOk = foliageViews.Count > 0;
+                            foreach (var (fv, fr) in foliageViews)
+                            {
+                                double fNew = (double)fr.leftNew / fr.sunlit, fOld = (double)fr.leftOld / fr.sunlit;
+                                folOk &= fNew <= 0.20 && (fOld < 0.10 || fNew <= 0.75 * fOld);
+                                sbF.Append($"{fv}: {fr.shadowed} needle and leaf pixels in the sun's shadow (world-up control under 0.6 x shadows off), {fr.sunlit} of them lit by the sun in the game's own picture " +
+                                           $"(shadows off at least 0.75 x {fr.reference:F0}/255, the median of the foliage in sunlight); of those left at full brightness (High/Off at least 0.97) {fNew * 100:F1} % with the mesh normals, " +
+                                           $"{fOld * 100:F1} % with 3.6's depth normals ({fv}_foliagedepthnormals.png); mean High/Off {fr.meanNew:F3} vs {fr.meanOld:F3} (world-up control {fr.meanUp:F3}); " +
+                                           $"not counted: {fr.darkLeft} px the game lit away from the sun, left as they are; ");
+                            }
+                            Check("the trees' needles and leaves darken in the sun's shadow (their own and each other's)", folOk,
+                                  sbF + "(pass: at most 20 % of the sunlit ones left at full brightness, and at most 0.75 x 3.6's where 3.6 left 10 % or more; " +
+                                  (foliageViews.Count == 0 ? "no view had 2000 such pixels: " : "") + "3.7.0's run: close_grazing_spawn 17.9 % vs 25.9 %, close_grazing_shadow 7.9 % vs 48.0 %)");
+                        }
+                        Check("the foliage normals pass drew (3.7)", F45Pass.FoliageNormalExecuted > 0 && F45Pass.FoliageNormalUnbound == 0 && b.FoliageRenderers > 0,
+                              $"foliage renderers tagged {b.FoliageRenderers}; normals pass recorded {F45Pass.FoliageNormalDraws}, executed {F45Pass.FoliageNormalExecuted}; resolves that found its target missing (and fell back to 3.6's normals) {F45Pass.FoliageNormalUnbound}" +
+                              (F45Pass.FoliageNormalExecuted == 0 ? ": the foliage normals pass did not draw" : ""));
                     }
 
                     // ---- a moving object's shadow moves

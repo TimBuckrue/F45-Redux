@@ -2089,3 +2089,92 @@ how many vertices it read, and fails when it read none.
   result, then the smallest change; it reports where on the hand (the nearest of the pose's bones) and where on the pot
   (under the rim's top, inside the outer or inner wall, in the base) the deepest skin is. Accepted: up to about 3 mm of
   glove skin in the clay where the rest of the hand sits well.
+
+## Revision 3.7 (plugin 3.7.0, extractor 2.9.0: re-extract; shader bundle rebuilt: new `F45Normals.shader`, `F45Resolve.shader`, `F45Common.hlsl`, the builder's list)
+
+### Foliage: the needles in the sun's shadow were not darkened
+Measured on the needle pixels of the fir crowns (hue 82-165 degrees, saturation over 0.08, bright blue sky left out),
+luma percentiles:
+
+| picture | p10 | p25 | p50 | p75 | p90 | p50/p90 |
+|---|---|---|---|---|---|---|
+| H3VR's screenshot (graded) | 37.6 | 43.3 | 67.7 | 115.3 | 144.1 | 0.47 |
+| H3VR's screenshot, color correction off | 42.9 | 50.2 | 78.2 | 120.2 | 144.5 | 0.54 |
+| 3.6, post_h3vr | 42.7 | 75.4 | 111.8 | 132.1 | 146.6 | 0.76 |
+
+The sunlit needles match (p90); the middle and the lower quarter were 35-45 levels too bright. Every picture's fir
+crowns are the same species set (Fir 01-08 with one needle material), so the figures are per crown group, not per
+species.
+
+Causes, by measured effect:
+1. The resolve's normal on foliage. The resolve rebuilds a pixel's normal from the depth buffer; on needle cards (thin,
+   two-sided, overlapping) that normal is noise, and where it faced away from the sun the resolve left the pixel at full
+   brightness (n.l <= 0 gives a factor of 1). In close_grazing_shadow, of the foliage pixels the world-up control puts in
+   shadow (61221 px), 3.6 left 50 % at full brightness (High/Off at least 0.97; the pixel-normal fallback was only 7 % of
+   them) and averaged 0.81, against 0.56 with world up. The game lights those cards with their mesh normals (its Shader
+   Graph Lit does not turn them toward the eye), which point out of the crown: n.l median 0.64, 13 % at or below 0.
+2. Not causes, checked: the shadow map holds the self-shadowing (79 % of the foliage pixels read some shadow); H3VR's
+   tree meshes carry no ambient occlusion in their vertex colors (R wind, G 0, B noise, A 1); the needle texture's
+   occlusion is already in the cache's ORM map; the ambient matches H3VR's gradient within 1.4 % (check 102).
+3. H3VR's leaf shader adds translucency (NatureManufacture Tree_Leaves_Specular: _Translucency 50, color (0.242, 0.294,
+   0.173), _TransShadow 0, so it is not shadowed). It brightens shadowed needles in H3VR, the opposite direction; its
+   size could not be read from the compiled shader, so it is not modeled.
+
+Fix: the plugin tags every renderer with an alpha-tested material that is not a ground layer with a rendering layer bit
+(1 << 20; URP's rendering layers are off in the game, so nothing else reads it). Before the resolve, the shading draws
+those renderers once more with `Hidden/Friendly45/Normals` as the override shader (each keeps its own material, alpha
+clip included) into a float target with a depth buffer of its own: the world-space mesh normal and the eye depth. The
+resolve uses that normal where the stored depth matches the camera's (within 5 cm or 3 %); everywhere else, and in the
+test modes 1-3, it keeps 3.6's. The ground is not tagged, so its bands and the MSAA outline fixes are unchanged.
+
+Expected: the shadowed foliage reaches about the world-up control's darkening (close_grazing_shadow: left at full
+brightness about 13 %, from 50 %; mean about 0.56-0.6, from 0.81), and the crowns' p50/p90 falls from 0.76 toward
+H3VR's 0.47-0.54 (an estimate: no picture with mesh normals could be taken without the game).
+
+Self-test: "the trees' needles and leaves darken in the sun's shadow" (at most 25 % left at full brightness, and at most
+half of 3.6's, with a picture of 3.6's resolve for comparison, `_foliagedepthnormals`), and "the trees' crowns as dark
+inside as in H3VR" (p50/p90 in the post_h3vr picture's crown boxes within 0.40-0.58).
+
+### Color: the grass grayer, bluer, and greener than H3VR's
+Sunlit hill grass in the same view: H3VR (125, 123, 66), saturation 0.47; 3.6 (137, 144, 93), saturation 0.36.
+H3VR drew all of its terrain (CloseTerrain_UVTest_Post_New, HickockTerrain_InnerRing_New, HickockTerrain_OuterRing_New),
+its weighted-blend grass, and some bark with `_SPECULARHIGHLIGHTS_OFF` and `_GLOSSYREFLECTIONS_OFF`. The cache's
+Footlong Standard materials had both on: the sun's highlight (roughness 0.92, F0 0.04) and the sky's reflection add a
+nearly neutral term that, on the dark saturated grass (albedo about (54, 62, 32)), lifts blue most. A model of the
+grass (H3VR's texture mean times its tint, the level's sun and ambient, URP's specular terms, H3VR's grading) gives
+(131, 141, 85), saturation 0.39, with them, and (118, 130, 64), saturation 0.51, without: the first matches 3.6, the
+second H3VR's saturation and level.
+
+Fix: the extractor (2.9.0) records `specOff` where H3VR's material had both keywords; the plugin turns on Footlong
+Standard's `_SPECULARHIGHLIGHTS_OFF` and `_ENVIRONMENTREFLECTIONS_OFF` (with no highlight, URP takes the ambient's flat
+color for reflections, as H3VR's `_GLOSSYREFLECTIONS_OFF` did) on such materials when they are opaque: the game's
+shader has that variant with and without a normal map (H3VR2's own materials use it), none with alpha test, so the
+ground's alpha-tested overlays (gravel, wood chips, mountain soil) keep theirs. Self-test: "H3VR's terrain without
+specular highlights or sky reflections".
+
+Not fixed, found: the gravel near the firing line is grayer than H3VR's ((130, 124, 111), saturation 0.15, against
+(137, 123, 101), 0.26). H3VR's color there fits about half gravel, 40 % wood chips, and 10 % mountain soil in a smooth
+blend; the cache follows H3VR's vertex weights, and H3VR's own blend of them graded predicts (126, 122, 84). The
+difference is in how the overlays read (pure patches of a gray gravel texture with grass between them) and possibly in
+Alloy's blend, which could not be read; the specular change brightens nothing there. The remaining hue difference of
+the grass (H3VR 57 degrees, ours about 70 after the fix by the model) is also open.
+
+### 3.7.1 (plugin 3.7.1; no bundle rebuild, no re-extract)
+- 3.7.0 threw in the render graph whenever ambient occlusion was on ("ArgumentNullException" from
+  `MaterialPropertyBlock.SetTexture` in `F45Pass.Draw`): RenderGraph pools pass data, and an AO pass reused a
+  `DrawData` a resolve had left with the foliage flag set, so it bound a stale handle (null). The failed frame's whole
+  graph was dropped. Every field is now set on every use; the resolve binds the foliage target only when its texture is
+  really there, and otherwise binds black and sets mode y to 0 (3.6's normals). The pictures with AO off (the foliage,
+  band, and crown checks) were not affected.
+- The foliage check counted needles the game lit from the side away from the sun as "left at full brightness": their
+  mesh normal faces away, the game gave them ambient only, and no shadow can darken them (3.7.0: those pixels had a
+  median of 72/255 in the shadows-off picture, against 143 for the darkened ones). It now counts only the shadowed
+  needles the game lit with the sun (shadows off at least 0.75 x the median of the foliage in sunlight). On 3.7.0's
+  pictures: close_grazing_spawn 17.9 % left (3.6: 25.9 %), close_grazing_shadow 7.9 % (3.6: 48.0 %). Pass: at most
+  20 %, and at most 0.75 x 3.6's where 3.6 left 10 % or more. "The foliage normals pass drew" is a check of its own.
+- Crowns: 3.7.0 measured p50/p90 0.64 (3.6: 0.76; H3VR 0.47). H3VR's figure comes from a near fir filling its box; the
+  post_h3vr boxes hold farther firs against the sky, so the two are not like for like. A second picture of the same view
+  with 3.6's normals on the foliage now shows what the mesh normals change there.
+- Color: 3.7.0's sunlit hill grass measured (122, 132, 67), saturation 0.49 (predicted (124, 133, 72); 3.6 (137, 144, 93),
+  0.36; H3VR (125, 123, 66), 0.47). The gravel is unchanged at (130, 124, 111), as expected (the overlays keep their
+  specular).

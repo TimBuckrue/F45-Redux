@@ -38,7 +38,7 @@ namespace Friendly45Range
         };
 
         static Shader _shader;
-        internal static int Created, Fallbacks, Details, VertexTinted, FlatNormals, Upgraded;
+        internal static int Created, Fallbacks, Details, VertexTinted, FlatNormals, Upgraded, SpecOff, SpecOffSkipped;
 
         // Revision 2.5: every renderer whose material took Footlong Standard's no-normal-map path (the PBR keyword set,
         // used in H3VR2's content only by 19 debug materials) or the normal-map path with no map assigned (the shader's
@@ -82,6 +82,27 @@ namespace Friendly45Range
             {
                 mat.SetOverrideTag("RenderType", "Opaque");
                 mat.renderQueue = (int)RenderQueue.Geometry;
+            }
+            // 3.7: H3VR drew its terrain (both vertex-blend rings, the outer ring, the weighted-blend grass) and some bark
+            // without specular highlights or glossy reflections (_SPECULARHIGHLIGHTS_OFF, _GLOSSYREFLECTIONS_OFF). In URP the
+            // highlight and the sky's reflection add a nearly neutral term that grays the dark, saturated grass (its blue
+            // channel most: notes\DESIGN.md 3.7, "Color"). Footlong Standard has the matching variant (_ENVIRONMENTREFLECTIONS_OFF
+            // _SPECULARHIGHLIGHTS_OFF) for opaque materials with or without a normal map and with emission alone, the keyword
+            // sets H3VR2's own materials use (notes/analysis/h2_fs_variants.txt); none with alpha test, so H3VR's ground
+            // overlays (alpha-tested) keep theirs
+            if (m.specOff)
+            {
+                if (!cut && (tpl == "PBR" || tpl == "PBR_N" || tpl == "PBR_EMIT"))
+                {
+                    mat.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
+                    mat.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
+                    if (mat.HasProperty("_ENVIRONMENTREFLECTIONS_OFF")) mat.SetFloat("_ENVIRONMENTREFLECTIONS_OFF", 1f);
+                    if (mat.HasProperty("_SPECULARHIGHLIGHTS_OFF")) mat.SetFloat("_SPECULARHIGHLIGHTS_OFF", 1f);
+                    if (mat.HasProperty("_EnvironmentReflections")) mat.SetFloat("_EnvironmentReflections", 0f);
+                    if (mat.HasProperty("_SpecularHighlights")) mat.SetFloat("_SpecularHighlights", 0f);
+                    SpecOff++;
+                }
+                else SpecOffSkipped++;
             }
             mat.SetFloat("_Cull", m.cull);
             mat.SetShaderPassEnabled("MotionVectors", false);

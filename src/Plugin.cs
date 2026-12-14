@@ -26,8 +26,8 @@ namespace Friendly45Range
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "retubed.mods.friendly45range";
-        public const string Version = "3.6.0";
-        public const string MinExtractor = "2.8.0";
+        public const string Version = "3.7.1";
+        public const string MinExtractor = "2.9.0";
         public const int CacheFormat = 7;
 
         internal static Plugin Instance;
@@ -110,6 +110,7 @@ namespace Friendly45Range
                 "Surfaces without a normal map of their own get a flat one, so they are lit through the same shader path as the rest (off: the 2.4 behavior, for comparison).");
 
             F45Graphics.Bind(Config);
+            RemoveOrphanedEntries();
             PluginDir = Path.GetDirectoryName(Info.Location) ?? ".";
             CacheDir = string.IsNullOrEmpty(CfgCachePath.Value)
                 ? Path.Combine(PluginDir, "cache")
@@ -168,6 +169,26 @@ namespace Friendly45Range
             }
             catch (Exception e) { Log.LogWarning("[Friendly45] config: reading the old night entries: " + e.Message); }
         }
+
+        /// <summary>3.8: entries in this plugin's config file that no setting reads any more (left from earlier versions:
+        /// Lighting.NightAmbientIntensity and NightMoonIntensity before 3.3) are dropped from the file, with one log line.
+        /// BepInEx keeps such "orphaned" entries and writes them back on every save; its list is not public</summary>
+        void RemoveOrphanedEntries()
+        {
+            try
+            {
+                var prop = typeof(ConfigFile).GetProperty("OrphanedEntries", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+                if (!(prop?.GetValue(Config, null) is Dictionary<ConfigDefinition, string> orphans) || orphans.Count == 0) return;
+                var gone = orphans.Select(kv => $"{kv.Key.Section}.{kv.Key.Key} = {kv.Value}").ToList();
+                orphans.Clear();
+                Config.Save();
+                OrphansRemoved = gone.Count;
+                Log.LogInfo($"[Friendly45] config: {gone.Count} entr{(gone.Count == 1 ? "y" : "ies")} no setting reads any more removed from the file: {string.Join(", ", gone.ToArray())}");
+            }
+            catch (Exception e) { Log.LogWarning("[Friendly45] config: removing entries no longer read: " + e.Message); }
+        }
+
+        internal static int OrphansRemoved;
 
         string LoadCache()
         {

@@ -110,7 +110,10 @@ def classify(level, mat_obj, reg, bake_hook=None):
     tex, fl, col = _props(mt)
     e = dict(name=mt["m_Name"], shader=shader, template="PBR", base=-1, st=[1, 1, 0, 0], color=[1, 1, 1, 1],
              normal=-1, bump=1.0, pbr=-1, orm=[1.0, 0.9, 0.0], cutoff=0.5, cull=2, emission=[0, 0, 0],
-             emissionIntensity=0.0, fallback=False, notes="")
+             emissionIntensity=0.0, fallback=False, notes="",
+             # 3.7 (extractor 2.9.0): H3VR drew it without specular highlights and glossy reflections (its terrain, its
+             # weighted-blend grass, some bark): the plugin turns Footlong Standard's matching keywords on
+             specOff="_SPECULARHIGHLIGHTS_OFF" in kw and "_GLOSSYREFLECTIONS_OFF" in kw)
     cutout = ("_ALPHATEST_ON" in kw or tags.get("RenderType") == "TransparentCutout"
               or mt.get("m_CustomRenderQueue", -1) == 2450)
 

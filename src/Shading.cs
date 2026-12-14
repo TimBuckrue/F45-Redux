@@ -31,12 +31,16 @@ namespace Friendly45Range
         internal const string BundleFile = "friendly45_shaders.bundle";
         internal const string GameUnity = "6000.3.3f1";
         internal const string CasterName = "Hidden/Friendly45/ShadowCaster", ResolveName = "Hidden/Friendly45/Resolve", AoName = "Hidden/Friendly45/AmbientOcclusion",
-            GradeName = "Hidden/Friendly45/Grade";
+            GradeName = "Hidden/Friendly45/Grade", NormalsName = "Hidden/Friendly45/Normals";
 
         // ---------------------------------------------------------------------------------------------- the bundle
         static bool loadTried;
         static AssetBundle bundle;
-        internal static Shader CasterShader, ResolveShader, AoShader, GradeShader;
+        internal static Shader CasterShader, ResolveShader, AoShader, GradeShader, NormalsShader;
+        /// <summary>3.7: the rendering layer bit the level puts on its foliage renderers (the trees' needle and leaf cards,
+        /// plants); the normals pass draws those</summary>
+        internal const uint FoliageLayerBit = 1u << 20;
+        internal static bool FoliageNormalsAvailable => NormalsShader != null && NormalsShader.isSupported;
         internal static string BundleState = "not loaded yet";
         internal static bool ShadowsSupported, AoSupported;
 
@@ -63,6 +67,7 @@ namespace Friendly45Range
                     else if (s.name == ResolveName) ResolveShader = s;
                     else if (s.name == AoName) AoShader = s;
                     else if (s.name == GradeName) GradeShader = s;
+                    else if (s.name == NormalsName) NormalsShader = s;
                 }
                 var missing = new List<string>();
                 var unsupported = new List<string>();
@@ -107,11 +112,11 @@ namespace Friendly45Range
         internal static float Distance;
         internal static string Status = "off";
         static F45Pass pass;
-        static Material resolveMat, aoMat;
+        static Material resolveMat, aoMat, normalsMat;
         static RenderTexture shadowRT;
         static RTHandle shadowHandle;
         internal static int LiveTextures => shadowRT != null ? 1 : 0;
-        internal static int LiveMaterials => (resolveMat != null ? 1 : 0) + (aoMat != null ? 1 : 0);
+        internal static int LiveMaterials => (resolveMat != null ? 1 : 0) + (aoMat != null ? 1 : 0) + (normalsMat != null ? 1 : 0);
         static Light sun;
         static readonly Vector4[] shPoly = new Vector4[9];
         static float fogDensity;
@@ -146,6 +151,7 @@ namespace Friendly45Range
                 AtlasH = Cascades == 4 ? MapSize : Cascades == 2 ? MapSize / 2 : MapSize;
                 if (ShadowsOn) EnsureShadowMap(AtlasW, AtlasH); else ReleaseShadowMap();
                 if (resolveMat == null) resolveMat = new Material(ResolveShader) { name = "F45 resolve", hideFlags = HideFlags.DontSave };
+                if (ShadowsOn && FoliageNormalsAvailable && normalsMat == null) normalsMat = new Material(NormalsShader) { name = "F45 foliage normals", hideFlags = HideFlags.DontSave };
                 if (AoOn && aoMat == null) aoMat = new Material(AoShader) { name = "F45 ambient occlusion", hideFlags = HideFlags.DontSave };
                 SetKeyword(resolveMat, "F45_CASCADES2", ShadowsOn && Cascades == 2);
                 SetKeyword(resolveMat, "F45_CASCADES4", ShadowsOn && Cascades == 4);
@@ -177,6 +183,7 @@ namespace Friendly45Range
             ReleaseShadowMap();
             if (resolveMat != null) { UnityEngine.Object.Destroy(resolveMat); resolveMat = null; }
             if (aoMat != null) { UnityEngine.Object.Destroy(aoMat); aoMat = null; }
+            if (normalsMat != null) { UnityEngine.Object.Destroy(normalsMat); normalsMat = null; }
             loggedCameras.Clear();
             Status = "off (" + why + ")";
         }
@@ -316,6 +323,7 @@ namespace Friendly45Range
                     if (!F45ShadowFit.Valid) return;
                 }
                 pass.Setup(drawMap, ShadowsOn, AoOn, resolveMat, aoMat, shadowRT, shadowHandle, shPoly, SunColor(), sun != null ? -sun.transform.forward : Vector3.up, fogDensity);
+                pass.normalsMat = ShadowsOn ? normalsMat : null;
                 data.scriptableRenderer.EnqueuePass(pass);
                 if (loggedCameras.Add(cam.GetInstanceID()))
                 {
@@ -353,6 +361,8 @@ namespace Friendly45Range
         internal static readonly float[] TexelWorld = new float[4];
         internal static readonly CullingResults[] Culls = new CullingResults[4];
         static readonly Plane[] planes = new Plane[5];
+        /// <summary>3.8: each cascade's caster culling planes of the last fit (the benchmark counts the casters inside them)</summary>
+        internal static readonly Plane[][] CascadePlanes = { new Plane[5], new Plane[5], new Plane[5], new Plane[5] };
         internal static Vector4 LightDir;
         internal static int CasterMask;
         internal static readonly ShaderTagId DepthOnly = new ShaderTagId("DepthOnly");
@@ -429,7 +439,7 @@ namespace Friendly45Range
                 p.cullingMask = (uint)CasterMask;
                 p.shadowDistance = 0f;
                 p.cullingPlaneCount = 5;
-                for (int j = 0; j < 5; j++) p.SetCullingPlane(j, planes[j]);
+                for (int j = 0; j < 5; j++) { p.SetCullingPlane(j, planes[j]); CascadePlanes[i][j] = planes[j]; }
                 Culls[i] = ctx.Cull(ref p);
             }
             Valid = true;
@@ -475,10 +485,11 @@ namespace Friendly45Range
             idSH = Shader.PropertyToID("_F45SH"), idAoParams = Shader.PropertyToID("_F45AoParams"), idFog = Shader.PropertyToID("_F45Fog"), idAoTex = Shader.PropertyToID("_F45AoTex"),
             idAoSrc = Shader.PropertyToID("_F45AoSrc"), idAoSetup = Shader.PropertyToID("_F45AoSetup"), idAoSize = Shader.PropertyToID("_F45AoSize"),
             idLightVP = Shader.PropertyToID("_F45LightVP"), idLightDir = Shader.PropertyToID("_F45LightDir"), idBias = Shader.PropertyToID("_F45Bias"),
-            idNormalMode = Shader.PropertyToID("_F45NormalMode");
+            idNormalMode = Shader.PropertyToID("_F45NormalMode"), idFoliageN = Shader.PropertyToID("_F45FoliageN");
 
         bool drawMap, shadows, ao;
         Material resolveMat, aoMat;
+        internal Material normalsMat;      // 3.7: the foliage normals pass (null: not drawn)
         RenderTexture shadowRT;
         RTHandle shadowHandle;
         Vector4[] shPoly;
@@ -486,12 +497,22 @@ namespace Friendly45Range
         Vector3 sunDir;
         float fog;
         readonly MaterialPropertyBlock mpbResolve = new MaterialPropertyBlock(), mpbAo = new MaterialPropertyBlock(), mpbBlurH = new MaterialPropertyBlock(), mpbBlurV = new MaterialPropertyBlock();
-        readonly ProfilingSampler samplerMap = new ProfilingSampler("F45 sun shadow map"), samplerAo = new ProfilingSampler("F45 ambient occlusion"), samplerResolve = new ProfilingSampler("F45 shadow and AO resolve");
+        // static (3.8): the benchmark reads their timings (ProfilingSampler recording, where the player supports it)
+        internal static readonly ProfilingSampler samplerMap = new ProfilingSampler("F45 sun shadow map"), samplerAo = new ProfilingSampler("F45 ambient occlusion"), samplerResolve = new ProfilingSampler("F45 shadow and AO resolve");
         internal static string TargetInfo = "";
         internal static float AoRadius = 0.25f, AoThickness = 2f, AoIntensity = 0.5f;
         /// <summary>self-test only: 1 = the resolve uses 3.1's pixel normals everywhere (3.4), 2 = it marks the pixels that
         /// fall back to them in magenta (3.5)</summary>
         internal static int NormalMode;
+        /// <summary>self-test only (3.7): the foliage normals are not drawn, for the comparison picture</summary>
+        internal static bool FoliageNormalsOff;
+        internal static int FoliageNormalDraws, FoliageNormalExecuted, FoliageNormalUnbound;
+        internal static readonly ProfilingSampler samplerNormals = new ProfilingSampler("F45 foliage normals");
+
+        sealed class NormalsData
+        {
+            internal RendererListHandle list;
+        }
 
         internal F45Pass()
         {
@@ -517,7 +538,9 @@ namespace Friendly45Range
             internal Material mat;
             internal int shaderPass;
             internal MaterialPropertyBlock mpb;
-            internal TextureHandle depth, src;
+            internal TextureHandle depth, src, foliage;
+            internal bool hasFoliage, isResolve;
+            internal Vector4 normalMode;
             internal int srcId;
             internal bool hasSrc;
         }
@@ -615,12 +638,44 @@ namespace Friendly45Range
                 F45Shading.AoDraws++;
             }
 
+            // 3a. 3.7: the foliage's mesh normals (and eye depth), for the resolve (F45Normals.shader)
+            TextureHandle foliageN = TextureHandle.nullHandle;
+            if (shadows && normalsMat != null && !FoliageNormalsOff)
+            {
+                var rd = frameData.Get<UniversalRenderingData>();
+                var ndesc = new TextureDesc(w, h) { format = GraphicsFormat.R16G16B16A16_SFloat, name = "F45 foliage normals", clearBuffer = true, clearColor = Color.clear, filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+                foliageN = rg.CreateTexture(ndesc);
+                var ddesc = new TextureDesc(w, h) { format = GraphicsFormat.D32_SFloat, name = "F45 foliage depth", clearBuffer = true, filterMode = FilterMode.Point };
+                var fdepth = rg.CreateTexture(ddesc);
+                using (var b = rg.AddRasterRenderPass<NormalsData>("F45 foliage normals", out var nd, samplerNormals))
+                {
+                    var sorting = new SortingSettings(cam.camera) { criteria = SortingCriteria.CommonOpaque };
+                    var ds = new DrawingSettings(F45ShadowFit.DepthOnly, sorting)
+                    {
+                        overrideShader = F45Shading.NormalsShader, overrideShaderPassIndex = 0, perObjectData = PerObjectData.None,
+                        enableDynamicBatching = false, enableInstancing = false,
+                    };
+                    var fs = new FilteringSettings(RenderQueueRange.opaque, cam.camera.cullingMask, F45Shading.FoliageLayerBit);
+                    nd.list = rg.CreateRendererList(new RendererListParams(rd.cullResults, ds, fs));
+                    b.UseRendererList(nd.list);
+                    b.SetRenderAttachment(foliageN, 0, AccessFlags.Write);
+                    b.SetRenderAttachmentDepth(fdepth, AccessFlags.Write);
+                    b.AllowPassCulling(false);
+                    b.SetRenderFunc(static (NormalsData d, RasterGraphContext c) =>
+                    {
+                        c.cmd.ClearRenderTarget(true, true, Color.clear);
+                        c.cmd.DrawRendererList(d.list);
+                        FoliageNormalExecuted++;
+                    });
+                }
+                FoliageNormalDraws++;
+            }
+
             // 3. the resolve onto the camera's color (after the opaques and the sky, before the transparents)
             mpbResolve.SetVectorArray(idSH, shPoly);
             mpbResolve.SetVector(idSunColor, sunColor);
             mpbResolve.SetVector(idSunDir, new Vector4(sunDir.x, sunDir.y, sunDir.z, 1f));
             mpbResolve.SetVector(idFog, new Vector4(fog, Mathf.Max(1, td.msaaSamples), 0f, 0f));
-            mpbResolve.SetVector(idNormalMode, new Vector4(NormalMode, 0f, 0f, 0f));
             mpbResolve.SetVector(idAoParams, new Vector4(AoIntensity, hw, hh, 0f));
             if (shadows && shadowRT != null)
             {
@@ -637,6 +692,13 @@ namespace Friendly45Range
                 if (map.IsValid()) b.UseTexture(map, AccessFlags.Read);
                 d.hasSrc = aoTex.IsValid();
                 if (d.hasSrc) { d.src = aoTex; d.srcId = idAoTex; b.UseTexture(aoTex, AccessFlags.Read); }
+                // 3.7.1: every field set on every use (RenderGraph pools pass data: 3.7.0 left a resolve's hasFoliage on an
+                // AO pass's reused DrawData, whose stale handle gave SetTexture a null and failed the frame's whole graph)
+                d.isResolve = true;
+                d.hasFoliage = foliageN.IsValid();
+                d.foliage = d.hasFoliage ? foliageN : TextureHandle.nullHandle;
+                if (d.hasFoliage) b.UseTexture(foliageN, AccessFlags.Read);
+                d.normalMode = new Vector4(NormalMode, d.hasFoliage ? 1f : 0f, 0f, 0f);
                 d.mat = resolveMat; d.shaderPass = 0; d.mpb = mpbResolve;
                 b.AllowPassCulling(false);
                 b.SetRenderFunc(static (DrawData d, RasterGraphContext c) => Draw(d, c));
@@ -659,6 +721,7 @@ namespace Friendly45Range
                 b.UseTexture(depth, AccessFlags.Read);
                 d.hasSrc = src.IsValid();
                 if (d.hasSrc) { d.src = src; d.srcId = srcId; b.UseTexture(src, AccessFlags.Read); }
+                d.isResolve = false; d.hasFoliage = false; d.foliage = TextureHandle.nullHandle; d.normalMode = Vector4.zero;
                 d.mat = mat; d.shaderPass = shaderPass; d.mpb = mpb;
                 b.AllowPassCulling(false);
                 b.SetRenderFunc(static (DrawData d, RasterGraphContext c) => Draw(d, c));
@@ -670,6 +733,22 @@ namespace Friendly45Range
             RTHandle depth = d.depth;
             d.mpb.SetTexture(idDepth, depth);
             if (d.hasSrc) { RTHandle s = d.src; d.mpb.SetTexture(d.srcId, s); }
+            if (d.isResolve)
+            {
+                // the foliage normals only when their target is really there; otherwise 3.6's path (mode y 0) and a
+                // defined texture bound
+                RTHandle f = d.hasFoliage ? (RTHandle)d.foliage : null;
+                Texture ft = f != null ? f.rt : null;
+                var nm = d.normalMode;
+                if (f != null && ft != null) d.mpb.SetTexture(idFoliageN, f);
+                else
+                {
+                    if (d.hasFoliage) FoliageNormalUnbound++;
+                    d.mpb.SetTexture(idFoliageN, Texture2D.blackTexture);
+                    nm.y = 0f;
+                }
+                d.mpb.SetVector(idNormalMode, nm);
+            }
             c.cmd.DrawProcedural(Matrix4x4.identity, d.mat, d.shaderPass, MeshTopology.Triangles, 3, 1, d.mpb);
         }
     }
