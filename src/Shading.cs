@@ -489,8 +489,9 @@ namespace Friendly45Range
         readonly ProfilingSampler samplerMap = new ProfilingSampler("F45 sun shadow map"), samplerAo = new ProfilingSampler("F45 ambient occlusion"), samplerResolve = new ProfilingSampler("F45 shadow and AO resolve");
         internal static string TargetInfo = "";
         internal static float AoRadius = 0.25f, AoThickness = 2f, AoIntensity = 0.5f;
-        /// <summary>self-test only (3.4): the resolve uses 3.1's pixel normals everywhere, for the comparison picture</summary>
-        internal static bool PixelNormals;
+        /// <summary>self-test only: 1 = the resolve uses 3.1's pixel normals everywhere (3.4), 2 = it marks the pixels that
+        /// fall back to them in magenta (3.5)</summary>
+        internal static int NormalMode;
 
         internal F45Pass()
         {
@@ -619,7 +620,7 @@ namespace Friendly45Range
             mpbResolve.SetVector(idSunColor, sunColor);
             mpbResolve.SetVector(idSunDir, new Vector4(sunDir.x, sunDir.y, sunDir.z, 1f));
             mpbResolve.SetVector(idFog, new Vector4(fog, Mathf.Max(1, td.msaaSamples), 0f, 0f));
-            mpbResolve.SetVector(idNormalMode, new Vector4(PixelNormals ? 1f : 0f, 0f, 0f, 0f));
+            mpbResolve.SetVector(idNormalMode, new Vector4(NormalMode, 0f, 0f, 0f));
             mpbResolve.SetVector(idAoParams, new Vector4(AoIntensity, hw, hh, 0f));
             if (shadows && shadowRT != null)
             {

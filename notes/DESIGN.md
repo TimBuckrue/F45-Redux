@@ -2012,3 +2012,43 @@ all on the default UI material. Under H3VR's grading its backing shows at about 
 buttons about 100. The Vendo's screen in `lamp_pool_on`: backing 32/255 (median), labels 60-120, white text about 220.
 So the Vendo's screen already reads as H3VR's panel did: an unlit dark panel with bright text, the same levels under the
 same grading, the text above the bloom threshold in both. Nothing is changed.
+
+## Revision 3.5 (plugin 3.5.0; shader bundle rebuilt: `F45Common.hlsl`, `F45Resolve.shader`; extractor and cache unchanged)
+
+### The normal: compiler warnings, the spacing per axis, and where it still falls back
+- 3.4's bundle build warned "use of potentially uninitialized variable (F45Normal)" and "integer divides may be much
+  slower". The function returned from inside its loop and after it; it now has one exit with the result set on every
+  path, and the spacing is halved with unsigned shifts.
+- 3.4 chose one spacing from the pixel's size across the view and used it for both screen axes. Down the screen at a
+  grazing angle a pixel covers far more ground (about 13 cm at 6 m from a camera 0.36 m up), so the vertical samples
+  landed a meter or more away. The spacing is now chosen per axis: across the view from the pixel's width, down the
+  screen from the shorter of the two one-pixel steps (so a layer's jump on one side does not count), each about 8 cm,
+  2-24 pixels.
+- 3.4's band masks (made offline from its pictures, same rule as the check): in close_grazing_spawn the marked pixels
+  lie on the outlines of the bin, the logs, and the plants, on plant blades, and as short dashes on the mid-distance
+  ground in shadow; in close_grazing_shadow most lie in the trees' foliage (sunflecks and leaf self-shadowing, real
+  light), some on the ground. The check now separates them: a fourth picture with the foliage hidden marks the foliage
+  (not counted), pixel rays 3 rows up and down mark object outlines (hit distances not smooth: not counted), and the
+  rest are counted, with the ground share reported. A fifth picture marks in magenta every pixel whose normal falls
+  back to 3.1's pixel normal (resolve mode 2, test only), and the check reports how many of the counted bands are such
+  pixels. Mask images: `<view>_bands.png` (magenta counted, cyan foliage, yellow outlines) and `<view>_fallback.png`.
+
+### The small pot's rim grips in the choice check
+3.4's check put the hand's hover point at the palm for the grab. With it there, the hand in rim grip i's pose is 46 mm
+from grip i's own point and 29 mm from its neighbor's (the plate pose's palm sits toward the next grip around the small
+rim), so the game took the neighbor every time; 3.4 also logged the hands' real hover point, 27 mm from the palm,
+mirrored between the hands (0.024, -0.008, -0.010 m in the palm's frame): the hand's own offset, not a rig artifact. With
+it the same scoring gives grip i 37 mm and the neighbor 40 mm on the small pot (large pot 37 vs 87):
+`notes\analysis\h2_pot_rim_choice.py`. So in the headset a rim grab keeps the grip the hand is in, as before 3.2 (the
+rim grips, their points, and the scoring are unchanged since 2.9; the side multiplier does not enter a rim-to-rim
+choice). The check now leaves the hover point where the hand has it (it is moved to the palm only when more than 25 cm
+away, an untracked rig), and keeps its strict expectation.
+
+### The side grips fitted to the glove's skin
+3.4's bone measure (bones as 9 mm spheres) read 0 mm while its picture showed the small pot's thumb tip in the rim's
+inner edge. At load, once the player's gloves are bound, the glove's skinned mesh is posed with the side grip's hand
+pose (its 26 bones set to the pose, baked, put back at once), each vertex is taken into the pot's frame, and its depth
+in the pot's shell is measured (`ShellDepth` now also stops at the rim's top). If it is over 1 mm, the side grips move
+by the smallest offset, up along the axis 0-15 mm and in or out 0-10 mm, that clears both hands; again when the player
+changes gloves. Logged per pot ("glove skin ... deepest N mm"). The self-test now measures the drawn hand's skin the
+same way (every vertex of the hand's meshes as drawn) and checks it at most 3 mm into the shell.

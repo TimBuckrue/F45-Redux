@@ -116,7 +116,9 @@ namespace Friendly45Range
         /// 8/255), against the median of the 11 pixels of its column around it; a pixel in a shadow (that median under 0.75)
         /// counts as a band when its own ratio is 0.3 above the median. Sunflecks through leaves are taller than the window
         /// and do not count.</summary>
-        static (int bands, int shadowed) Bands(Color32[] off, Color32[] high, int W, int H)
+        static (int bands, int shadowed) Bands(Color32[] off, Color32[] high, int W, int H) => Bands(off, high, W, H, null, null);
+
+        static (int bands, int shadowed) Bands(Color32[] off, Color32[] high, int W, int H, bool[] bandMask, bool[] shadowMask)
         {
             if (off == null || high == null || off.Length != high.Length || off.Length != W * H) return (0, 0);
             var r = new float[W * H];
@@ -140,9 +142,92 @@ namespace Friendly45Range
                     float med = win[n / 2];
                     if (med >= 0.75f) continue;
                     shadowed++;
-                    if (r[i] - med > 0.3f) bands++;
+                    if (shadowMask != null) shadowMask[i] = true;
+                    if (r[i] - med > 0.3f) { bands++; if (bandMask != null) bandMask[i] = true; }
                 }
             return (bands, shadowed);
+        }
+
+        /// <summary>3.5: pixels that the foliage covers (the picture with the foliage hidden differs by more than 6/255),
+        /// grown by 2 pixels</summary>
+        static bool[] FoliageMask(Color32[] withF, Color32[] noF, int W, int H)
+        {
+            var m = new bool[W * H];
+            if (withF == null || noF == null || withF.Length != noF.Length) return m;
+            var raw = new bool[W * H];
+            for (int i = 0; i < raw.Length; i++)
+                raw[i] = Math.Abs((0.2126f * withF[i].r + 0.7152f * withF[i].g + 0.0722f * withF[i].b) - (0.2126f * noF[i].r + 0.7152f * noF[i].g + 0.0722f * noF[i].b)) > 6f;
+            for (int y = 0; y < H; y++)
+                for (int x = 0; x < W; x++)
+                {
+                    if (!raw[y * W + x]) continue;
+                    for (int dy = -2; dy <= 2; dy++)
+                        for (int dx = -2; dx <= 2; dx++)
+                        {
+                            int xx = x + dx, yy = y + dy;
+                            if (xx >= 0 && yy >= 0 && xx < W && yy < H) m[yy * W + xx] = true;
+                        }
+                }
+            return m;
+        }
+
+        struct BandResult { public int shadowed, real, ground, foliage, silhouette; public byte[] mask; }
+
+        /// <summary>3.5: the band pixels sorted: on foliage (not counted), at an object's outline (the hit distance of the pixel
+        /// rays 3 rows up and down is not smooth, or a ray misses: not counted), and the rest (counted; "ground" when the ray
+        /// hits the level's ground). mask: 1 counted, 2 foliage, 3 outline</summary>
+        static BandResult ClassifyBands(LevelBuilder b, Color32[] off, Color32[] high, bool[] foliage, Matrix4x4 vp, int W, int H)
+        {
+            var res = new BandResult { mask = new byte[W * H] };
+            var band = new bool[W * H]; var sh = new bool[W * H];
+            Bands(off, high, W, H, band, sh);
+            for (int i = 0; i < sh.Length; i++) if (sh[i] && !foliage[i]) res.shadowed++;
+            var inv = vp.inverse;
+            var hits = new RaycastHit[16];
+            float Dist(int x, int y, out RaycastHit hit)
+            {
+                hit = default;
+                float nx = (x + 0.5f) / W * 2f - 1f, ny = (y + 0.5f) / H * 2f - 1f;
+                var a = inv.MultiplyPoint(new Vector3(nx, ny, -1f)); var c = inv.MultiplyPoint(new Vector3(nx, ny, 1f));
+                var dir = (c - a).normalized;
+                int n = Physics.RaycastNonAlloc(a, dir, hits, 200f, ~0, QueryTriggerInteraction.Ignore);
+                float best = float.MaxValue;
+                for (int k = 0; k < n; k++)
+                {
+                    var h = hits[k];
+                    if (h.collider == null || h.collider.GetComponentInParent<Footlong.Player>() != null) continue;
+                    if (h.distance < best) { best = h.distance; hit = h; }
+                }
+                return best;
+            }
+            for (int y = 3; y < H - 3; y++)
+                for (int x = 0; x < W; x++)
+                {
+                    int i = y * W + x;
+                    if (!band[i]) continue;
+                    if (foliage[i]) { res.foliage++; res.mask[i] = 2; continue; }
+                    float d0 = Dist(x, y, out var h0), du = Dist(x, y + 3, out _), dd = Dist(x, y - 3, out _);
+                    if (d0 == float.MaxValue || du == float.MaxValue || dd == float.MaxValue || Math.Abs(du + dd - 2f * d0) > 0.1f * d0) { res.silhouette++; res.mask[i] = 3; continue; }
+                    res.real++; res.mask[i] = 1;
+                    if (b.IsLevelCollider(h0.collider) && h0.normal.y > 0.6f) res.ground++;
+                }
+            return res;
+        }
+
+        static void SaveBandMask(Color32[] px, byte[] mask, int W, int H, string path)
+        {
+            if (px == null || mask == null) return;
+            var tex = new Texture2D(W, H, TextureFormat.RGBA32, false);
+            try
+            {
+                var o = new Color32[px.Length];
+                for (int i = 0; i < px.Length; i++)
+                    o[i] = mask[i] == 1 ? new Color32(255, 0, 255, 255) : mask[i] == 2 ? new Color32(0, 255, 255, 255) : mask[i] == 3 ? new Color32(255, 255, 0, 255) : px[i];
+                tex.SetPixels32(o); tex.Apply(false);
+                System.IO.File.WriteAllBytes(path, tex.EncodeToPNG());
+            }
+            catch (Exception) { }
+            finally { Destroy(tex); }
         }
 
         static bool GroundAt(LevelBuilder b, Vector3 p, out Vector3 g)
@@ -423,20 +508,50 @@ namespace Friendly45Range
                             yield return StartCoroutine(SetGraphics("High", false, p0));
                             yield return StartCoroutine(Picture(b, vname + "_high", vf, vt, 60f));
                             var pNew = lastPixels;
-                            F45Pass.PixelNormals = true;
+                            F45Pass.NormalMode = 1;
                             try { yield return StartCoroutine(Picture(b, vname + "_pixelnormals", vf, vt, 60f)); }
-                            finally { F45Pass.PixelNormals = false; }
-                            var pOld = lastPixels;
-                            var (bn, shN) = Bands(pOff, pNew, lastW, lastH);
-                            var (bo, shO) = Bands(pOff, pOld, lastW, lastH);
-                            double fN = shN > 0 ? (double)bn / shN : 0, fO = shO > 0 ? (double)bo / shO : 0;
+                            finally { F45Pass.NormalMode = 0; }
+                            var pOld = lastPixels; var vp = lastVP; int W = lastW, H = lastH;
+                            // 3.5: where the new normal falls back to 3.1's (magenta in this picture)
+                            F45Pass.NormalMode = 2;
+                            try { yield return StartCoroutine(Picture(b, vname + "_fallback", vf, vt, 60f)); }
+                            finally { F45Pass.NormalMode = 0; }
+                            var pFb = lastPixels;
+                            // 3.5: a fourth picture with the foliage hidden (shadows off): the pixels it changes are leaves, whose
+                            // sunflecks and self-shadowing are real light, not bands (3.4's mask showed most of the shadow view's
+                            // marks in the trees' foliage)
+                            var hidden = new List<Renderer>();
+                            foreach (var r in b.GetComponentsInChildren<Renderer>(false))
+                            {
+                                var m = r != null ? r.sharedMaterial : null;
+                                if (m == null || r.forceRenderingOff || !m.IsKeywordEnabled("_ALPHATEST_ON") || m.name.Contains("_layer") || m.name.Contains("_mix")) continue;
+                                r.forceRenderingOff = true; hidden.Add(r);
+                            }
+                            yield return StartCoroutine(SetGraphics("Low", false, p0));
+                            try { yield return StartCoroutine(Picture(b, vname + "_nofoliage", vf, vt, 60f)); }
+                            finally { foreach (var r in hidden) if (r != null) r.forceRenderingOff = false; }
+                            var pNoFol = lastPixels;
+                            var foliage = FoliageMask(pOff, pNoFol, W, H);
+                            var rN = ClassifyBands(b, pOff, pNew, foliage, vp, W, H);
+                            var rO = ClassifyBands(b, pOff, pOld, foliage, vp, W, H);
+                            SaveBandMask(pNew, rN.mask, W, H, Path.Combine(_out, $"F45_{b.Variant}_{vname}_bands.png"));
+                            SaveBandMask(pOld, rO.mask, W, H, Path.Combine(_out, $"F45_{b.Variant}_{vname}_bands_pixelnormals.png"));
+                            double fN = rN.shadowed > 0 ? (double)rN.real / rN.shadowed : 0, fO = rO.shadowed > 0 ? (double)rO.real / rO.shadowed : 0;
+                            int fbAll = 0, fbBands = 0;
+                            for (int i = 0; i < pFb.Length && i < rN.mask.Length; i++)
+                            {
+                                bool fb = pFb[i].g <= 2 && pFb[i].r >= 8 && pFb[i].b >= 8;
+                                if (fb) { fbAll++; if (rN.mask[i] == 1) fbBands++; }
+                            }
                             bool conclusive = fO >= 0.005;
-                            bool ok = shN >= 2000 && fN <= 0.004 && (!conclusive || fN <= 0.25 * fO);
-                            if (shN >= 2000) { viewsRead++; bandsOk &= ok; }
-                            sbB.Append($"{vname} (from {vf}): shadowed pixels {shN}, bands {fN * 100:F2} % with the 3.4 normals, {fO * 100:F2} % with 3.1's pixel normals{(conclusive ? "" : " (they show none here either: inconclusive)")}; ");
+                            bool ok = rN.shadowed >= 2000 && fN <= 0.004 && (!conclusive || fN <= 0.25 * fO);
+                            if (rN.shadowed >= 2000) { viewsRead++; bandsOk &= ok; }
+                            sbB.Append($"{vname} (from {vf}): shadowed pixels off the foliage {rN.shadowed}; bands on surfaces {fN * 100:F2} % ({rN.real} px, of them on the ground {rN.ground}) with the 3.5 normals, " +
+                                       $"{fO * 100:F2} % ({rO.real} px) with 3.1's pixel normals{(conclusive ? "" : " (they show none here either: inconclusive)")}; not counted: {rN.foliage} px on foliage, {rN.silhouette} px at object outlines " +
+                                       $"(3.1: {rO.foliage}, {rO.silhouette}); fallback to the pixel normal on {fbAll} px ({fbBands} of the counted bands); mask {vname}_bands.png (magenta counted, cyan foliage, yellow outlines), fallback {vname}_fallback.png (magenta); ");
                         }
                         Check("no bright bands inside shadows close to the ground at a grazing angle", viewsRead > 0 && bandsOk,
-                              sbB + "(pass: at most 0.4 % of the shadowed pixels, and at most a quarter of 3.1's where those show bands)");
+                              sbB + "(pass: at most 0.4 % of the shadowed pixels off the foliage, and at most a quarter of 3.1's where those show bands)");
                     }
 
                     // ---- a moving object's shadow moves
