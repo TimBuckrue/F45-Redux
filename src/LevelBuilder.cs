@@ -14,6 +14,7 @@ using Unity.AI.Navigation;
 using UnityEngine;
 using UnityEngine.AI;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 using Debug = UnityEngine.Debug;
 
@@ -600,14 +601,22 @@ namespace Friendly45Range
             }
             // ambient: one spherical-harmonics probe for the whole level, also written into the scene's light probes
             SphericalHarmonicsL2 sh;
+            // 3.1: trilight and flat ambient as Unity shades them (Env.TrilightAsUnity: a flat color c shades as c); the
+            // ambient intensity H3VR stores (1.5) is Unity 5's skybox-only multiplier and does not apply to a gradient
             if (env.ambient.mode == 1)
-                sh = Env.Trilight(Env.Col(env.ambient.sky).linear, Env.Col(env.ambient.equator).linear, Env.Col(env.ambient.ground).linear, Plugin.CfgAmbient.Value);
+            {
+                sh = Env.TrilightAsUnity(Env.Col(env.ambient.sky).linear, Env.Col(env.ambient.equator).linear, Env.Col(env.ambient.ground).linear, Plugin.CfgAmbient.Value, out var f);
+                Stats.AmbientScale = f;
+            }
             else if (env.ambient.mode == 3)      // flat: one color from every direction
             {
                 var c = Env.Col(env.ambient.sky).linear;
-                sh = Env.Trilight(c, c, c, Plugin.CfgAmbient.Value);
+                sh = Env.TrilightAsUnity(c, c, c, Plugin.CfgAmbient.Value, out var f);
+                Stats.AmbientScale = f;
             }
             else
+                // skybox ambient (the night): H3VR's stored probe, already scaled by its ambient intensity (0.4) and in
+                // Unity's own SH form, so x1 is what Unity 5.6 shaded with (3.3: 3.2's default x3 had no source)
                 sh = Env.FromArray(env.ambient.probe, night ? Plugin.CfgNightAmbient.Value : Plugin.CfgAmbient.Value);
             RenderSettings.ambientMode = AmbientMode.Custom;
             RenderSettings.ambientProbe = sh;
@@ -695,12 +704,20 @@ namespace Friendly45Range
                         light.intensity = L.intensity;
                         light.range = L.range;
                     }
+                    if (L.type != "directional")
+                    {
+                        // 3.3: the Vendo's lamp (H3VR's only night light, AlloySphereLight over the item kiosk; the day scene
+                        // has none). URP's own spot with H3VR's values; its falloff is URP's inverse square with a range
+                        // window, within about 20 % of H3VR's (Alloy's) at the 2-4.5 m where it lights the ground (DESIGN.md
+                        // 3.3). Auto render mode, as H3VR's light; the light layer data URP reads, made explicit.
+                        light.renderMode = LightRenderMode.Auto;
+                        try { var ad = light.GetUniversalAdditionalLightData(); if (ad != null) LampLayers = (uint)ad.renderingLayers; } catch (Exception) { }
+                        if (VendoLamp == null) { VendoLamp = light; LampSource = L; }
+                    }
                     Stats.Lights++;
                 }
-            // night: URP's additional (spot/point) lights have no visible effect on Footlong Standard in these levels (run 3:
-            // the spot's pool measured 0.0057 lit, 0.0054 unlit), so a dim cool moon is the main light. It comes from high
-            // behind the firing line (which faces +Z), 35 degrees up and 15 degrees to the side. Its intensity is set from the
-            // day sun's measured response: about 0.6 puts the ground near the firing point at 6-10/255 (see DESIGN.md).
+            // the moon (3.3: off unless Lighting.NightMoon is above 0; H3VR has none): a dim cool directional light from high
+            // behind the firing line (which faces +Z), 35 degrees up and 15 degrees to the side
             if (night && RenderSettings.sun == null && Plugin.CfgNightMoon.Value > 0f)
             {
                 var mgo = new GameObject("F45 Moon");
@@ -721,6 +738,9 @@ namespace Friendly45Range
         internal const float MoonElevation = 35f, MoonYaw = 15f;
         internal static readonly Color MoonColor = new Color(0.55f, 0.65f, 0.9f, 1f);
         internal Light Moon;
+        internal Light VendoLamp;            // 3.3: H3VR's night spot, in front of the Vendo (night only)
+        internal LightData LampSource;       // its values as H3VR has them
+        internal uint LampLayers;
 
         // ------------------------------------------------------------------------------------------------ player, Vendo
         void PlacePlayer(SceneData data)
@@ -1333,6 +1353,7 @@ namespace Friendly45Range
         public double BuildSeconds, CacheReadSeconds, NavMeshSeconds;
         public bool AmbiencePlaying;
         public Color AmbientUp, AmbientDown;
+        public Vector3 AmbientScale = Vector3.one;   // 3.1: the trilight projection's correction to Unity's shading convention
         public readonly Dictionary<string, int> ColliderTypes = new Dictionary<string, int>();
         public readonly List<string> Stripped = new List<string>(), StripMissing = new List<string>(), UnknownRoots = new List<string>();
 

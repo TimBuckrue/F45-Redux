@@ -70,7 +70,7 @@ namespace Friendly45Range
                 new ConfigDescription("Color grading and bloom in these levels: H3VR (H3VR's own: ACES, +1 EV, contrast -15, saturation +3, temperature +9.5, bloom) or H3VR2 (the game's own picture). Also on the 'Friendly 45' page of the in-game Configure app.",
                     new AcceptableValueList<string>(PostNames)));
             CfgNightShadows = c.Bind("Lighting", "NightMoonShadows", false,
-                "Let the night level's moon cast real-time shadows (H3VR's night has none from its sky: only its small spot light casts). Off by default.");
+                "Let the night level's moon (Lighting.NightMoon above 0) cast real-time shadows (H3VR's night has no moon: only its small spot light casts). Off by default.");
             CfgDepthBias = c.Bind("Debug", "ShadowDepthBiasTexels", 2.5f,
                 "Sun shadow depth bias in shadow-map texels of each cascade (the equivalent of H3VR's bias 0.05; see DESIGN.md 3.1).");
             CfgNormalBias = c.Bind("Debug", "ShadowNormalBiasTexels", 1.5f,

@@ -11,7 +11,6 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using Newtonsoft.Json.Linq;
 using UnityEngine;
 
 namespace Friendly45Range
@@ -290,20 +289,6 @@ namespace Friendly45Range
             rig.Shown.Clear();
         }
 
-        IEnumerator WaitReload(F45Grips gr, int reloads0, Func<bool> applied, float limit = 6f)
-        {
-            float r0 = Time.realtimeSinceStartup;
-            while (Time.realtimeSinceStartup - r0 < limit && !(gr.Reloads > reloads0 && applied())) yield return null;
-        }
-
-        static void EditTestFile(string path, Action<JObject> edit)
-        {
-            var j = JObject.Parse(File.ReadAllText(path));
-            edit(j);
-            File.WriteAllText(path, j.ToString());
-            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(2));       // clearly newer, whatever the file system's resolution
-        }
-
         // ------------------------------------------------------------------------------------------------ the checks
         IEnumerator GripChecks(LevelBuilder b)
         {
@@ -324,7 +309,7 @@ namespace Friendly45Range
             var ready = present.Where(id => gr.Settings.TryGetValue(id, out var st) && st.Enabled && st.Source != null).ToList();
             Check("grab points and borrowed hand poses set up for the pickup props", gr.Ready && ready.Count == present.Count && present.Count > 0,
                   $"ready {gr.Ready}; {ready.Count} of {present.Count} prop kinds with a borrowed pose: " + string.Join("; ", present.Select(id => $"{id}: {(gr.Settings.TryGetValue(id, out var st) ? st.Summary : "none")}; shape {(gr.Shapes.TryGetValue(id, out var sh) ? sh.ToString() : "?")}")) +
-                  $"; standee and clay thrower: free hold (no single sensible grip); settings file {gr.FilePath} (written {gr.FileWrites} time(s) in this load)");
+                  "; standee and clay thrower: free hold (no single sensible grip)");
             foreach (var e in gr.Events.ToList()) Log("grips log: " + e);
 
             var hands = new[] { right, left };
@@ -386,6 +371,9 @@ namespace Friendly45Range
                     float dLimD = haveStick ? Mathf.Min(stick.direct.Dist + GripMarginM, GripCapM) : GripCapM, aLimD = haveStick ? Mathf.Min(stick.direct.Angle + GripMarginDeg, GripCapDeg) : GripCapDeg;
                     float dLimR = haveStick ? Mathf.Min(stick.dist.Dist + GripMarginM, GripCapM) : GripCapM, aLimR = haveStick ? Mathf.Min(stick.dist.Angle + GripMarginDeg, GripCapDeg) : GripCapDeg;
                     var direct = new GripMeasure();
+                    // 3.3: no collision damage while the test moves it (3.2's run broke both pots here: the desktop hold
+                    // target is far off, and the pot hit the ground); the shot and drop checks run unprotected
+                    Protect(g, true);
                     yield return StartCoroutine(GrabAndMeasure(right, TargetOf(g), false, direct));
                     if (direct.Held) yield return StartCoroutine(GripPictures(b, right, id, rig));
                     try { right.ForceDrop(); } catch (Exception) { }
@@ -399,6 +387,7 @@ namespace Friendly45Range
                     try { left.ForceDrop(); } catch (Exception) { }
                     PutBack(g, home, homeRot, kin);
                     yield return StartCoroutine(WaitGame(0.3f, 5f));
+                    Protect(g, false);
                     Check($"{id} is held by its grab point (direct and distance grab)", haveStick && direct.Within(dLimD, aLimD) && dist.Within(dLimR, aLimR) && stepAside,
                           $"{g.name}, borrowed from {st.Item} ({st.Source.name}), pose asset {poseName}; after {GripSettle:0.0} s: " +
                           $"direct grab, right hand: {direct.Dist * 1000f:0.0} mm / {direct.Angle:0.0} deg (game's item {(haveStick ? $"{stick.direct.Dist * 1000f:0.0} mm / {stick.direct.Angle:0.0} deg" : "not measured")}; limit {dLimD * 1000f:0.0} mm / {aLimD:0.0} deg); " +
@@ -406,77 +395,34 @@ namespace Friendly45Range
                           $"the mod's distance-grab pull stepped aside: {stepAside}. Direct: {direct}. Distance: {dist}");
                 }
 
-                // ---- the settings file: a copy in the self-test's folder is edited (the player's own is never changed)
-                string real = gr.FilePath, test = Path.Combine(_out, "F45_grips_test.json");
-                float canMove0 = float.NaN;
-                bool copied = false;
-                try { if (File.Exists(real)) { File.Copy(real, test, true); copied = true; } } catch (Exception e) { Log("grips: copying the settings file failed: " + e.Message); }
-                if (!copied)
+                // ---- 3.1: the grips are built in (the values the user tuned in the headset); the dev-only settings file is gone
                 {
-                    Check("editing the grips file changes the next grab", false, $"no settings file at {real} to copy");
-                    yield return StartCoroutine(OldDistanceGrab(b, left, "no settings file"));
+                    var sb = new System.Text.StringBuilder(); bool same = true; int n = 0;
+                    foreach (var r in F45Grips.Recipes)
+                    {
+                        var g = b.Grabbables.FirstOrDefault(x => x != null && x.PropId == r.Id && !x.Broken && x.isActiveAndEnabled && x.GripPoints.Count > 0);
+                        if (g == null) continue;
+                        n++;
+                        float S = g.transform.lossyScale.x; if (Mathf.Abs(S) < 1e-4f) S = 1f;
+                        var gpt = g.GripPoints[0].transform;
+                        Vector3 pos = gpt.localPosition * S; Quaternion rot = gpt.localRotation;
+                        float dp = (pos - r.Position).magnitude, da = Quaternion.Angle(rot, Quaternion.Euler(r.Euler));
+                        int want = F45Grips.GripCount(r);
+                        bool ok = dp < 0.0005f && da < 0.5f && g.GripPoints.Count == want;
+                        same &= ok;
+                        sb.Append($"{r.Id}: grab point 0 at {PropShape.Fmt(pos)} m, rotation {rot.eulerAngles} (built in {PropShape.Fmt(r.Position)}, {r.Euler}: {dp * 1000f:0.0} mm, {da:0.0} deg), {g.GripPoints.Count} grab points (built in {want}); ");
+                    }
+                    Check("the grips are the built-in values (the user's tuned grips)", same && n > 0, sb.ToString());
+                    // no settings file is written; one left by an older version stays as it was (never read)
+                    string old = Path.Combine(Plugin.PluginDir ?? ".", "Friendly45Range.grips.json");
+                    bool exists = File.Exists(old);
+                    var started = System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime();
+                    bool untouched = !exists || File.GetLastWriteTimeUtc(old) < started;
+                    Check("no grips file is created or changed in the plugin folder", untouched,
+                          exists ? $"a file from an older version is there, last written {File.GetLastWriteTimeUtc(old):u} (this run started {started:u}): left alone, not read" : "none there");
                 }
-                else
-                {
-                    int rl = gr.Reloads;
-                    gr.UseFile(test);
-                    yield return StartCoroutine(WaitReload(gr, rl, () => true));
-                    // 1. the can 2 cm higher in the hand: move y + 0.02
-                    var can = b.Grabbables.FirstOrDefault(x => x != null && x.PropId == "SodaCanSarge" && !x.Broken && x.isActiveAndEnabled && x.GripPoints.Count > 0);
-                    if (can != null)
-                    {
-                        float S = can.transform.lossyScale.x;
-                        var before = can.GripPoints[0].transform.localPosition * S;
-                        float my0 = can.GripSetting.Move.y;
-                        canMove0 = my0;
-                        rl = gr.Reloads;
-                        EditTestFile(test, j => { var mv = (JArray)j["props"]["SodaCanSarge"]["move"]; mv[1] = (float)mv[1] + 0.02f; });
-                        yield return StartCoroutine(WaitReload(gr, rl, () => can.GripSetting != null && Mathf.Abs(can.GripSetting.Move.y - (my0 + 0.02f)) < 1e-4f));
-                        var after = can.GripPoints.Count > 0 ? can.GripPoints[0].transform.localPosition * S : before;
-                        var home = can.RB.position; var homeRot = can.RB.rotation;
-                        var m = new GripMeasure();
-                        yield return StartCoroutine(GrabAndMeasure(right, TargetOf(can), false, m));
-                        float rise = right.animator != null ? Vector3.Dot(can.transform.position - right.animator.GetUnanimatedPalmPosition(), can.transform.up) : float.NaN;
-                        try { right.ForceDrop(); } catch (Exception) { }
-                        PutBack(can, home, homeRot, false);
-                        float moved = (before - after).y;
-                        bool cst = sticks.TryGetValue(can.GripSetting?.Source?.mainPose?.name ?? "", out var cs);
-                        float cdl = cst ? Mathf.Min(cs.direct.Dist + GripMarginM, GripCapM) : GripCapM, cal = cst ? Mathf.Min(cs.direct.Angle + GripMarginDeg, GripCapDeg) : GripCapDeg;
-                        Check("editing the grips file changes the next grab", Mathf.Abs(moved - 0.02f) < 0.001f && cst && m.Within(cdl, cal),
-                              $"move y {my0:0.###} -> {my0 + 0.02f:0.###} on the test copy; reloads {gr.Reloads - rl}; the can's grab point went {moved * 1000f:0.0} mm down its axis (so the can sits 20 mm higher in the hand; can center {rise * 1000f:0} mm from the palm along its axis now); next grab ({cdl * 1000f:0.0} mm / {cal:0.0} deg allowed, from the game's glass): {m}; grips log: {gr.Events.LastOrDefault()}");
-                    }
-                    else Check("editing the grips file changes the next grab", false, "no intact soda can with a grab point");
-
-                    // 2. the 10-inch plate switched off: the free hold and 2.6's distance-grab pull come back
-                    var plate = b.Grabbables.FirstOrDefault(x => x != null && x.PropId == "SteelPlate10InchRound" && !x.Broken && x.isActiveAndEnabled);
-                    if (plate != null)
-                    {
-                        rl = gr.Reloads;
-                        EditTestFile(test, j => { j["props"]["SteelPlate10InchRound"]["enabled"] = false; });
-                        yield return StartCoroutine(WaitReload(gr, rl, () => plate.GripPoints.Count == 0));
-                        var home = plate.RB.position; var homeRot = plate.RB.rotation;
-                        try { right.doNotDrop.Set(3f); right.ForceGrab(plate.Interactable, null, Footlong.InteractionHand.GrabInput.Grip); } catch (Exception) { }
-                        yield return StartCoroutine(WaitGame(0.3f, 5f));
-                        bool free = right.IsHoldingSomething && right.HoldingInteractable == plate.Interactable && right.grabInfo.grabPoint == null;
-                        try { right.ForceDrop(); } catch (Exception) { }
-                        PutBack(plate, home, homeRot, false);
-                        Check("an entry switched off gives the free hold back", plate.GripPoints.Count == 0 && free,
-                              $"enabled false on the test copy: the plate has {plate.GripPoints.Count} grab points ({plate.GripNote}); a direct grab holds it with no grab point: {free}");
-                        yield return StartCoroutine(OldDistanceGrab(b, left, "the 10-inch plate's grip entry switched off"));
-                    }
-                    else
-                    {
-                        Check("an entry switched off gives the free hold back", false, "no intact 10-inch plate");
-                        yield return StartCoroutine(OldDistanceGrab(b, left, "no plate"));
-                    }
-                    // back to the player's file
-                    rl = gr.Reloads;
-                    gr.UseFile(null);
-                    yield return StartCoroutine(WaitReload(gr, rl, () => plate == null || plate.GripPoints.Count > 0));
-                    Check("back on the player's grips file, as it was", gr.FilePath == real && (plate == null || plate.GripPoints.Count > 0) && (can == null || float.IsNaN(canMove0) || Mathf.Abs((can.GripSetting?.Move.y ?? 99f) - canMove0) < 1e-4f),
-                          $"file {gr.FilePath}; plate grab points {plate?.GripPoints.Count}; can move y {can?.GripSetting?.Move.y}");
-                    try { File.Delete(test); } catch (Exception) { }
-                }
+                yield return StartCoroutine(OldDistanceGrab(b, left, "a free-hold prop (no built-in grip)"));
+                yield return StartCoroutine(GripChoiceChecks(b, right, left));
 
                 // ---- breaking a held prop releases the hand
                 var pot = b.Grabbables.FirstOrDefault(x => x != null && (x.PropId == "ClayPotSmall" || x.PropId == "ClayPotLarge") && !x.Broken && x.isActiveAndEnabled && x.GripPoints.Count > 0);

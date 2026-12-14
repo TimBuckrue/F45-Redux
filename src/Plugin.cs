@@ -26,14 +26,14 @@ namespace Friendly45Range
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "retubed.mods.friendly45range";
-        public const string Version = "3.1.0";
+        public const string Version = "3.3.0";
         public const string MinExtractor = "2.8.0";
         public const int CacheFormat = 7;
 
         internal static Plugin Instance;
         internal static ManualLogSource Log;
         internal static string CacheDir;
-        internal static string PluginDir;      // where the DLL is: also Friendly45Range.grips.json (outside cache\, kept by reinstalls)
+        internal static string PluginDir;      // where the DLL is (and the shader bundle)
         internal static Manifest Manifest;
         internal static SceneData Scene;
         internal static bool Ready;
@@ -78,11 +78,14 @@ namespace Friendly45Range
                 new ConfigDescription("Multiplies H3VR's sun intensity (day).", new AcceptableValueRange<float>(0f, 4f)));
             CfgAmbient = Config.Bind("Lighting", "AmbientIntensity", 1f,
                 new ConfigDescription("Multiplies H3VR's ambient light (day).", new AcceptableValueRange<float>(0f, 4f)));
-            CfgNightAmbient = Config.Bind("Lighting", "NightAmbientIntensity", 3f,
-                new ConfigDescription("Multiplies H3VR's ambient light at night. 1 is H3VR's stored value, which without H3VR's own color grading is pitch black; 3 approximates its night pictures.", new AcceptableValueRange<float>(0f, 20f)));
-            CfgNightMoon = Config.Bind("Lighting", "NightMoonIntensity", 0.6f,
-                new ConfigDescription("A dim, cool directional moon at night, from high behind the firing line, standing in for H3VR's spot light over the item station (H3VR2's renderer does not light these levels with added spot or point lights). 0: no moon (H3VR's darkness, the spot alone).",
+            // 3.3: new keys, so a config still holding the old taste-tuned 3 and 0.6 cannot keep the night too bright; the
+            // old keys are ignored (one log line when they held other than their old defaults)
+            CfgNightAmbient = Config.Bind("Lighting", "NightAmbient", 1f,
+                new ConfigDescription("Multiplies H3VR's ambient light at night (Spooky 45). 1 is H3VR's own stored ambient, as H3VR shades it.", new AcceptableValueRange<float>(0f, 20f)));
+            CfgNightMoon = Config.Bind("Lighting", "NightMoon", 0f,
+                new ConfigDescription("A dim, cool directional moon at night, from high behind the firing line (H3VR has none). 0: no moon, as in H3VR.",
                     new AcceptableValueRange<float>(0f, 4f)));
+            NoteOldNightKeys();
             CfgAmbience = Config.Bind("Audio", "Ambience", "H3VR",
                 new ConfigDescription("H3VR: H3VR's own ambient loop (extracted). Game: H3VR2's forest ambience. Off: none.",
                     new AcceptableValueList<string>("H3VR", "Game", "Off")));
@@ -135,6 +138,35 @@ namespace Friendly45Range
             SceneManager.sceneLoaded += OnSceneLoaded;
             Log.LogInfo($"Friendly 45 Range {Version}: cache {CacheDir} ({Manifest.total_bytes / 1048576} MB, extractor {Manifest.extractor}, made {Manifest.created})");
             Autotest.MaybeStart(this);
+        }
+
+        /// <summary>3.3: the night entries before 3.3 (Lighting.NightAmbientIntensity, default 3; NightMoonIntensity, default
+        /// 0.6) are no longer read; one line when the file still holds other values, so a changed setting is not lost silently</summary>
+        void NoteOldNightKeys()
+        {
+            try
+            {
+                string path = Config.ConfigFilePath;
+                if (string.IsNullOrEmpty(path) || !File.Exists(path)) return;
+                string section = "";
+                var old = new List<string>();
+                foreach (var raw in File.ReadAllLines(path))
+                {
+                    var line = raw.Trim();
+                    if (line.StartsWith("[") && line.EndsWith("]")) { section = line.Substring(1, line.Length - 2).Trim(); continue; }
+                    if (section != "Lighting" || line.StartsWith("#") || !line.Contains("=")) continue;
+                    var key = line.Substring(0, line.IndexOf('=')).Trim();
+                    var val = line.Substring(line.IndexOf('=') + 1).Trim();
+                    float def = key == "NightAmbientIntensity" ? 3f : key == "NightMoonIntensity" ? 0.6f : float.NaN;
+                    if (float.IsNaN(def)) continue;
+                    bool parsed = float.TryParse(val, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v);
+                    if (!parsed || Mathf.Abs(v - def) > 1e-4f) old.Add($"{key} = {val}");
+                }
+                if (old.Count > 0)
+                    Log.LogInfo($"[Friendly45] config: the old night entries {string.Join(", ", old.ToArray())} are no longer read (3.3: the night is H3VR's own). " +
+                                $"Use Lighting.NightAmbient (1 = H3VR, now {CfgNightAmbient.Value}) and Lighting.NightMoon (0 = none, as in H3VR, now {CfgNightMoon.Value}) instead.");
+            }
+            catch (Exception e) { Log.LogWarning("[Friendly45] config: reading the old night entries: " + e.Message); }
         }
 
         string LoadCache()

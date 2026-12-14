@@ -28,7 +28,7 @@ namespace Friendly45Range
             if (frag != null) { h.Patch(frag, prefix: new HarmonyMethod(typeof(Patches), nameof(BeforeFrag))); Applied++; }
             // distance grab: bring this level's props into the hand (see Grab.cs, DistanceGrabFix)
             var dg = AccessTools.Method(typeof(InteractionHand), nameof(InteractionHand.DistanceGrab));
-            if (dg != null) { h.Patch(dg, postfix: new HarmonyMethod(typeof(Patches), nameof(AfterDistanceGrab))); Applied++; }
+            if (dg != null) { h.Patch(dg, prefix: new HarmonyMethod(typeof(Patches), nameof(BeforeDistanceGrab)), postfix: new HarmonyMethod(typeof(Patches), nameof(AfterDistanceGrab))); Applied++; }
             var setScene = AccessTools.Method(typeof(SandboxGridItem), nameof(SandboxGridItem.SetScene));
             if (setScene != null)
             {
@@ -37,8 +37,15 @@ namespace Friendly45Range
             }
         }
 
+        // 3.1: the disc's back-face grips and the pots' wall grips are not offered to a distance grab (today's behavior)
+        static void BeforeDistanceGrab(Throwable target)
+        {
+            try { if (LevelBuilder.Current != null) F45Grips.SuspendNearOnly(target); } catch (Exception) { }
+        }
+
         static void AfterDistanceGrab(InteractionHand __instance)
         {
+            try { F45Grips.ResumeNearOnly(); } catch (Exception) { }
             if (LevelBuilder.Current != null) DistanceGrabFix.After(__instance);
         }
 

@@ -192,6 +192,22 @@ namespace Friendly45Range
             try
             {
                 var sp = b.SpawnPos;
+                // 3.1 (grading round): the day's trilight ambient must be what Unity shades H3VR's gradient with (a flat
+                // color c shades as c); before, the projection was about 1.9 x too strong (shadows 2.3 x too bright and bluer
+                // than in the user's H3VR screenshot)
+                if (Plugin.Scene != null && Plugin.Scene.environment != null && Plugin.Scene.environment.TryGetValue(b.Variant, out var envd) && (envd.ambient.mode == 1 || envd.ambient.mode == 3))
+                {
+                    Color sky = Env.Col(envd.ambient.sky).linear, eq = envd.ambient.mode == 3 ? sky : Env.Col(envd.ambient.equator).linear, gr = envd.ambient.mode == 3 ? sky : Env.Col(envd.ambient.ground).linear;
+                    float worst = 0f; var sbA = new System.Text.StringBuilder();
+                    foreach (var (dn, dir) in new[] { ("up", Vector3.up), ("down", Vector3.down), ("side", Vector3.right), ("slope", new Vector3(0f, 0.8f, 0.6f).normalized) })
+                    {
+                        Color want = Env.TrilightExpected(sky, eq, gr, dir) * Plugin.CfgAmbient.Value, got = Env.Eval(RenderSettings.ambientProbe, dir);
+                        for (int c = 0; c < 3; c++) worst = Mathf.Max(worst, Mathf.Abs(got[c] - want[c]) / Mathf.Max(want[c], 1e-3f));
+                        sbA.Append($"{dn} {got} (H3VR {want}); ");
+                    }
+                    Check("the ambient is H3VR's gradient as Unity shades it (a flat color c shades as c)", worst < 0.04,
+                          sbA + $"worst {worst * 100:F1} % (pass under 4 %); projection scale {LevelBuilder.Last?.AmbientScale}");
+                }
                 Log("shading: bundle " + F45Shading.BundleState);
                 Log("shading: " + F45Shading.Status + "; post-processing: " + F45PostFx.Status);
 
@@ -307,6 +323,11 @@ namespace Friendly45Range
                         double openHigh = ratios["Low"].o > 0 ? ratios["High"].o / ratios["Low"].o : -1;
                         string detail = $"{what}: shadow point {p}, open point {q}; shadow/open Off {rOff:F3}, High {rHigh:F3}, Ultra {rUltra:F3} (pass: High and Ultra under 0.8 x Off); open ground High/Off {openHigh:F3} (pass 0.93-1.07: no acne in the sun)";
                         Check($"sun shadow of {(tag == "frames" ? "a target frame or prop" : "a tree trunk")} on the ground", rOff > 0 && rHigh > 0 && rHigh < 0.8 * rOff && rUltra > 0 && rUltra < 0.8 * rOff && openHigh > 0.93 && openHigh < 1.07, detail);
+                        // as dark as H3VR's: in the user's H3VR screenshot a shadow on sunlit ground reads 0.29 of the sunlit
+                        // ground next to it (display luma, H3VR's grading); round 4 measured 0.44 here before the ambient fix
+                        if (p0 == "H3VR" && rOff > 0 && rHigh > 0)
+                            Check($"sun shadow as dark as in H3VR ({tag})", rHigh / rOff < 0.40,
+                                  $"shadow/sunlit ground, normalized by the shadows-off picture: {rHigh / rOff:F3} (H3VR's screenshot: 0.29 at a canopy shadow on its hill grass; pass under 0.40)");
                         if (tag == pairs[0].Item1)
                         {
                             // stereo sanity: two eyes 64 mm apart must both see the shadow at the same world point
@@ -480,14 +501,13 @@ namespace Friendly45Range
                   shadingLog.Count == 0 ? "none logged during the stage" : string.Join(" | ", shadingLog.Take(10)));
         }
 
-        // H3VR's tone curve (exact grading, ACES, +0.85 EV after H3VR's contrast; night 0.43 EV lower) as a function of
-        // H3VR2's (GT) for gray, at H3VR2 levels 0, 16, ..., 224, 255: computed offline (postsim.py), Hill's ACES fit
+        // H3VR's tone curve (exact grading, ACES, +0.85 EV after H3VR's contrast; the same by day and night since 3.3) as a
+        // function of H3VR2's (GT) for gray, at H3VR2 levels 0, 16, ..., 224, 255: computed offline (postsim.py), Hill's ACES fit
         static readonly float[] ToneDay = { 0.0f, 21.5f, 40.4f, 59.0f, 76.8f, 93.9f, 110.6f, 127.3f, 144.5f, 160.3f, 174.0f, 185.5f, 195.2f, 204.1f, 213.5f, 253.6f };
-        static readonly float[] ToneNight = { 0.0f, 15.1f, 30.5f, 45.7f, 60.7f, 75.5f, 90.4f, 105.9f, 122.4f, 138.5f, 153.0f, 165.9f, 177.0f, 187.7f, 199.3f, 252.5f };
 
         static double ToneMap(double level, bool night)
         {
-            var t = night ? ToneNight : ToneDay;
+            var t = ToneDay;
             level = Math.Max(0, Math.Min(255, level));
             if (level >= 224) return t[14] + (t[15] - t[14]) * (level - 224) / 31.0;
             int i = (int)(level / 16);

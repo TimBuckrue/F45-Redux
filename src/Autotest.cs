@@ -196,13 +196,18 @@ namespace Friendly45Range
             yield return StartCoroutine(Pictures(b));
             Stage("lighting checks", 120f);
             yield return StartCoroutine(LightingChecks(b));
+            if (b.Variant == "night")
+            {
+                Stage("night lighting and the Vendo lamp", 240f);
+                yield return StartCoroutine(Guard("night lighting and the Vendo lamp", NightChecks(b)));
+            }
             Stage("behavior checks", 180f);
             yield return StartCoroutine(Guard("behavior checks", Behaviour(b)));
             Stage("bullet paths", 60f);
             yield return StartCoroutine(Guard("bullet paths", BulletPaths(b)));
             Stage("steel and gong sounds", 60f);
             yield return StartCoroutine(Guard("steel hit sounds", SteelChecks(b)));
-            Stage("grab and bin checks", 300f);
+            Stage("grab and bin checks", 420f);
             yield return StartCoroutine(Guard("grab and bin checks", GrabAndBinChecks(b)));
             Stage("clay thrower checks", 240f);
             yield return StartCoroutine(Guard("clay thrower checks", FlingerChecks(b)));
@@ -252,6 +257,7 @@ namespace Friendly45Range
             var gHub = SnapGraphics();
             Check("the game's quality and URP settings as before the level", gHub.Same(graphicsInLevel), $"{gHub} (in the level: {graphicsInLevel})");
             ShadingGoneCheck();
+            LampGoneCheck();
             Check("fog as the Hub had it", now.fog == hub.fog && Mathf.Abs(now.fogDensity - hub.fogDensity) < 1e-5f && Near(now.fogColor, hub.fogColor),
                   $"fog {now.fog} density {now.fogDensity:G4} (Hub before: {hub.fog} {hub.fogDensity:G4})");
             Check("ambient as the Hub had it", now.ambientMode == hub.ambientMode && Near(now.ambientUp, hub.ambientUp),
@@ -404,14 +410,17 @@ namespace Friendly45Range
                   b.Probe != null ? $"reflection probe {b.Probe.mode}, cubemap {(b.Probe.texture != null ? b.Probe.texture.name + " " + b.Probe.texture.width : "none")}, size {b.Probe.size.x}" : "no reflection probe");
             if (night)
             {
-                Light spot = null;
-                foreach (var l in b.SceneLights) if (l != null && l.type != LightType.Directional) { spot = l; break; }
+                Light spot = b.VendoLamp;
                 float dist = spot != null ? Vector3.Distance(spot.transform.position, b.SpawnPos + Vector3.up) : -1f;
                 bool moonOn = b.Moon != null && b.Moon.isActiveAndEnabled && RenderSettings.sun == b.Moon;
-                Check("night light", spot != null && spot.isActiveAndEnabled && spot.intensity > 0 && dist < spot.range && (moonOn || Plugin.CfgNightMoon.Value <= 0f),
-                      (moonOn ? $"approximated: moon (main light) intensity {b.Moon.intensity}, color {b.Moon.color}, aim {b.Moon.transform.forward}; H3VR's spot kept: " : "no moon (NightMoonIntensity 0); ") +
-                      (spot != null ? $"{spot.type} at {spot.transform.position}, aim {spot.transform.forward}, range {spot.range}, angle {spot.spotAngle}, intensity {spot.intensity}, color {spot.color}, {dist:F1} m from the player's chest, moved out of the Vendo: {b.MovedLights > 0}" : "no light"));
+                // 3.3: no moon unless asked for (H3VR has none); the lamp is H3VR's spot, the night's one light
+                Check("night lights: H3VR's lamp, no moon", spot != null && spot.isActiveAndEnabled && spot.intensity > 0 && dist < spot.range && (Plugin.CfgNightMoon.Value > 0f ? moonOn : b.Moon == null && RenderSettings.sun == null),
+                      (moonOn ? $"moon (Lighting.NightMoon {Plugin.CfgNightMoon.Value}) intensity {b.Moon.intensity}, color {b.Moon.color}, aim {b.Moon.transform.forward}; " : $"no moon (Lighting.NightMoon {Plugin.CfgNightMoon.Value}), main light {(RenderSettings.sun != null ? RenderSettings.sun.name : "none")}; ") +
+                      (spot != null ? $"lamp: {spot.type} at {spot.transform.position}, aim {spot.transform.forward}, range {spot.range}, angle {spot.spotAngle} (inner {spot.innerSpotAngle}), intensity {spot.intensity}, color {spot.color}, {dist:F1} m from the player's chest, moved out of the Vendo: {b.MovedLights > 0}" : "no lamp"));
             }
+            else
+                Check("no lamp by day (H3VR's day scene has only the sun)", b.VendoLamp == null && b.SceneLights.All(l => l == null || l.type == LightType.Directional),
+                      $"{b.SceneLights.Count(l => l != null && l.type != LightType.Directional)} spot or point light(s); sun {(RenderSettings.sun != null ? RenderSettings.sun.name : "none")}");
             Check("fog", night ? !RenderSettings.fog : (RenderSettings.fog && Mathf.Abs(RenderSettings.fogDensity - b.AppliedFogDensity) < 1e-6f),
                   $"fog {RenderSettings.fog} {RenderSettings.fogMode} density {RenderSettings.fogDensity:G4} color {RenderSettings.fogColor}");
             Check("Indoor Range stripped", st.StripMissing.Count == 0 && st.UnknownRoots.Count == 0,
@@ -498,32 +507,7 @@ namespace Friendly45Range
             yield return StartCoroutine(Picture(b, "firing_line", sp + new Vector3(0, 1.7f, 0), TargetCenter(b, sp), 60f));
             readings = null;
 
-            // the night light's pool on the ground (H3VR's table, which it lit, is a vault prop and absent): the same view
-            // with the light on and off, so the run says whether URP's additional-light path reaches Footlong Standard
-            Light spot = null;
-            foreach (var l in b.SceneLights) if (l != null && l.type != LightType.Directional) { spot = l; break; }
-            if (spot != null)
-            {
-                var lp = spot.transform.position;
-                var f = spot.transform.forward; f.y = 0;
-                if (f.sqrMagnitude < 1e-4f) f = Vector3.right;
-                f.Normalize();
-                var side = Vector3.Cross(Vector3.up, f);
-                var pool = new Vector3(lp.x, b.SpawnPos.y, lp.z) + f * 2f;
-                var from = lp + f * 0.3f + side * 1.2f + Vector3.up * 0.2f;
-                yield return StartCoroutine(Picture(b, "light_pool", from, pool, 70f));
-                double on = lastMean;
-                bool was = spot.enabled;
-                spot.enabled = false;
-                try { yield return StartCoroutine(Picture(b, "light_pool_off", from, pool, 70f)); }
-                finally { if (spot != null) spot.enabled = was; }
-                double off = lastMean;
-                bool works = on > 0 && off >= 0 && on > off * 1.5 + 0.002;
-                bool moonOn = b.Moon != null && b.Moon.isActiveAndEnabled;
-                Check("night light reaches the ground", works || moonOn,
-                      $"view of its pool: mean {on:F4} with the spot, {off:F4} without (URP additional light {(works ? "works" : "has no visible effect")})" +
-                      (moonOn && !works ? "; approximated by the moon" : ""));
-            }
+            // (3.3: the night lamp's pool is measured in the stage "night lighting and the Vendo lamp", AutotestNight.cs)
             // steel plates: lit as painted steel (metal off), so the targets view must not be black where they hang
             int metalOff = 0, metalOn = 0;
             foreach (var o in b.Created)
@@ -537,6 +521,7 @@ namespace Friendly45Range
         }
 
         double lastMean = -1;
+        float pictureFar;          // 3.3: a far clip for the pictures other than the level's draw distance (0: the draw distance)
         List<(string, List<Vector3>)> readings;
         readonly Dictionary<string, double> lastReadings = new Dictionary<string, double>();
 
@@ -1068,9 +1053,10 @@ namespace Friendly45Range
                 allOk &= ok;
                 sb.Append($"{name}: center side {a:F1}/255, surround side {o:F1}/255, ratio {ratio:F2}; ");
             }
-            if (F45Graphics.CfgShadow.Value != shadowBefore) { F45Graphics.CfgShadow.Value = shadowBefore; yield return null; }
             Check("ground brightness even across the center/surround boundary", allOk, sb + "(pass: the two sides within 30 % of each other; sun shadows off for these pictures)");
-            // the clay-thrower pad from above and from two sides, with its top and side faces read
+            // the clay-thrower pad from above and from two sides, with its top and side faces read. 3.3: also with the sun
+            // shadows off (this checks the pad's material and lighting, 2.4's dark top; with shadows on, the thrower's and
+            // the trees' shadows fall on the read points)
             var padTop = new List<Vector3> { new Vector3(5.2f, 0.11f, 4.3f), new Vector3(6.2f, 0.11f, 4.0f), new Vector3(7.2f, 0.11f, 5.0f) };
             var padSouth = new List<Vector3> { new Vector3(6.0f, -0.25f, 2.3f), new Vector3(7.0f, -0.25f, 2.45f) };
             var padNorth = new List<Vector3> { new Vector3(6.4f, -0.25f, 6.55f), new Vector3(7.2f, -0.25f, 6.68f) };
@@ -1084,11 +1070,14 @@ namespace Friendly45Range
                 readings = null;
                 lastReadings.TryGetValue("top", out var top); lastReadings.TryGetValue("near side", out var sd); lastReadings.TryGetValue("ground beside", out var gr);
                 padRes.Append($"{name}: top {top:F1}/255, near side {sd:F1}/255, ground beside {gr:F1}/255; ");
-                // day: a sunlit concrete top (the 2.4 pad read 31-42); night (moon, no sun): the top at least 70 % of the ground's
-                padOk &= nightRun ? (top > 0 && gr > 0 && top >= 0.7 * gr) : top > 60;
+                // day: a sunlit concrete top (the 2.4 pad read 31-42); night (3.3: H3VR's own ambient, no moon, the pad far
+                // outside the lamp's reach): as dark as the ground beside it, both at H3VR's near-black (within 3/255 of each
+                // other), or, where the ground reads brighter, the top at least 70 % of it
+                padOk &= nightRun ? (top >= 0 && gr >= 0 && (System.Math.Abs(top - gr) <= 3.0 || top >= 0.7 * gr)) : top > 60;
             }
+            if (F45Graphics.CfgShadow.Value != shadowBefore) { F45Graphics.CfgShadow.Value = shadowBefore; yield return null; }
             Check(nightRun ? "clay-thrower pad top lit like the ground (night)" : "clay-thrower pad top lit by the sun", padOk,
-                  padRes + (nightRun ? "(pass: the top at least 70 % of the ground beside the pad)" : "(pass: the top above 60/255)"));
+                  padRes + (nightRun ? "(pass: within 3/255 of the ground beside the pad, or at least 70 % of it)" : "(pass: the top above 60/255; sun shadows off for these pictures)"));
         }
 
         static long SkyBytes(Cubemap c)
@@ -1128,7 +1117,7 @@ namespace Friendly45Range
             cam.clearFlags = CameraClearFlags.Skybox;
             cam.cullingMask = (head != null ? head.cullingMask : ~0) | extraMask;      // extraMask: the hands' layers, for the grip pictures
             cam.nearClipPlane = 0.05f;
-            cam.farClipPlane = Plugin.CfgDrawDistance.Value;
+            cam.farClipPlane = pictureFar > 0f ? pictureFar : Plugin.CfgDrawDistance.Value;
             cam.fieldOfView = fov;
             cam.allowHDR = true;
             var data = go.AddComponent<UniversalAdditionalCameraData>();

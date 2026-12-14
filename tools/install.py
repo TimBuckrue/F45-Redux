@@ -6,8 +6,8 @@ Copies the plugin (Friendly45Range.dll), its shader bundle (friendly45_shaders.b
 and the README into
 <RETUBED>\\recompdata\\mods\\BepInEx\\plugins\\Friendly45Range, then runs the extractor so the cache lands in that
 folder's "cache" subfolder (where the plugin looks for it). Mods must be on in the launcher's Options, and the game
-started once with them on, so that BepInEx is in place. Writes nothing else: in particular your grip settings,
-Friendly45Range.grips.json in that folder, are never replaced or removed (the plugin writes it on the first level load).
+started once with them on, so that BepInEx is in place. Writes nothing else. (A Friendly45Range.grips.json left there
+by an older version is not touched and no longer read: the grips are built into the plugin since 3.1.)
 """
 import argparse
 import os
@@ -17,7 +17,6 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, ".."))
-GRIPS = "Friendly45Range.grips.json"     # the player's own settings: never copied over, never deleted
 
 
 def find_file(name):
@@ -65,9 +64,6 @@ def main():
             shutil.rmtree(tdest)
         shutil.copytree(HERE, tdest, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     print(f"plugin installed: {dest}")
-    grips = os.path.join(dest, GRIPS)
-    if os.path.isfile(grips):
-        print(f"your grip settings were kept: {grips}")
     if a.no_extract:
         print("extractor not run (--no-extract); run tools\\extract_friendly45.py from that folder to make the cache")
         return 0

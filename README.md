@@ -53,8 +53,8 @@ To remove the mod, delete the `Friendly45Range` folder. Your saves are untouched
 | Graphics.DrawDistance | 3000 | Camera far clip in meters (the scenery reaches 2.5 km). |
 | Lighting.SunIntensity, AmbientIntensity | 1 | Multipliers for H3VR's sun and ambient light (day). |
 | Gameplay.VaultItems | true | H3VR2 stand-ins for the guns and items H3VR lays out on the tables. |
-| Lighting.NightMoonIntensity | 0.6 | The night moon that stands in for H3VR's spot light. 0 turns it off (pitch dark apart from the stars). |
-| Lighting.NightAmbientIntensity | 3 | 1 is H3VR's stored night ambient, which without H3VR's color grading is pitch black; 3 comes closer to H3VR's night pictures. |
+| Lighting.NightAmbient | 1 | Multiplier for H3VR's night ambient light; 1 is H3VR's own. Replaces `NightAmbientIntensity` (no longer read). |
+| Lighting.NightMoon | 0 | A dim, cool moon at night, which H3VR does not have; 0 keeps it off. Replaces `NightMoonIntensity` (no longer read). |
 | Audio.Ambience | H3VR | `H3VR`: H3VR's own ambient loop. `Game`: H3VR2's forest ambience. `Off`. |
 | Audio.AmbienceVolume | 0.7 | Volume of H3VR's loop. |
 | Audio.EffectsVolume | 1 | Volume of H3VR's breaking and steel-ring sounds (clay pots, standees, soda cans, steel targets). |
@@ -67,7 +67,7 @@ To remove the mod, delete the `Friendly45Range` folder. Your saves are untouched
 | Friendly 45 Settings.TextureQuality | Full Res | Full Res, Half Res, Quarter Res, or Eighth Res for this mod's own textures. The game's own textures are not affected. |
 | Friendly 45 Settings.AmbientOcclusion | false | H3VR's "SSAO (CRAZY EXPENSIVE)" in these levels. |
 | Friendly 45 Settings.PostProcessing | H3VR | `H3VR`: H3VR's own color grading and bloom in these levels. `H3VR2`: the game's own picture. |
-| Lighting.NightMoonShadows | false | Lets the night level's moon cast shadows. H3VR's night has none from its sky, so it is off. |
+| Lighting.NightMoonShadows | false | Lets the night level's moon cast shadows (only with `NightMoon` above 0). H3VR's night has none from its sky, so it is off. |
 | Debug.ShadowDepthBiasTexels, ShadowNormalBiasTexels | 2.5, 1.5 | How far shadows are pushed off the surfaces that cast them. Raise them if you see striped "acne" on sunlit ground; lower them if shadows look detached from their objects. |
 
 The four Friendly 45 settings are also on a **Friendly 45** page in the in-game Configure app, after RETUBED's Recomp
@@ -77,50 +77,14 @@ Real-time shadows and ambient occlusion are drawn with the mod's own shader file
 the DLL. Without it, or if your graphics card cannot run it, their rows are grayed out and the levels look as they did
 before (the log says why: look for `shader bundle:` in `LogOutput.log`).
 
-## How props sit in the hand (grip settings)
+## How props sit in the hand
 
 The cans, clay pots, clay pigeons, and the small steel plate are held the same way every time, with a hand pose
 borrowed from an H3VR2 item of similar shape: the can like H3VR2's juice glass, the pigeons and the plate by their edge
-like H3VR2's plates, the pots by the rim (the same plate-edge grip, turned upright). The standees and the clay thrower
-have no single sensible grip, so they are still held wherever your hand takes them.
-
-The grips are in `Friendly45Range.grips.json` in the plugin's folder
-(`<RETUBED>\recompdata\mods\BepInEx\plugins\Friendly45Range`). The mod writes it the first time you load one of its
-levels. Reinstalling the mod or extracting the cache again never replaces it.
-
-To adjust a grip while you play:
-
-1. Load Friendly 45 Range (or Spooky 45 Range) and pick up the prop to see how it sits.
-2. Open `Friendly45Range.grips.json` in a text editor (Notepad is fine).
-3. Find the prop's entry under `props` (for example `"SodaCanSarge"`) and change one number in `move` or `turn`.
-4. Save the file. The mod reads it again within about a second; `LogOutput.log` says what it applied, or why it
-   rejected the entry (a rejected entry changes nothing, and the level keeps working).
-5. Let go of the prop and grab it again. A prop that you are holding when you save gets the change when you let go.
-
-What the numbers mean:
-
-- `move` is `[x, y, z]` in **meters** (0.01 is 1 cm). It slides the prop in your hand along the prop's own axes.
-- `turn` is `[x, y, z]` in **degrees**. It turns the prop in your hand about its own axes, pivoting at the grip.
-- Each entry's `about` line says which way x, y, and z point for that prop. In short:
-  - **Soda can:** y runs along the can (+y: the can slides toward your thumb and index finger, which is up when you hold
-    it upright); x and z are across it.
-  - **Clay pots:** y runs up the pot (+y: the pot rises, so the rim goes deeper into your grip); +x slides your hand
-    toward the inside of the pot.
-  - **Clay pigeons:** y is the pigeon's axis, dome up (+y: the pigeon moves toward your thumb); +x pushes the edge
-    deeper into your hand.
-  - **10-inch steel plate:** z is the axis through the plate's face (+z: toward your thumb); +x pushes the edge deeper
-    into your hand.
-- `enabled`: `false` gives that prop the game's free hold again (held wherever you take it).
-- `position` and `rotation` are where the grip itself sits on the prop (meters and degrees, in the prop's axes). The mod
-  works them out from the prop's shape the first time. Set both to `null` to have them worked out again.
-- `item`, `grabPoint`: the H3VR2 item whose hand pose is borrowed, and which of its grips. `shape`: `point` (one fixed
-  grip) or `borrowed` (the item's own grip shape; the can uses the glass's, so your hand can take it from any side).
-  `copies` and `axis`: how many grips sit around the prop (pots, pigeons, and the plate have 8 around their edge; the
-  hand takes the nearest).
-
-Example: the can sits too low in your hand. In the `"SodaCanSarge"` entry, change `"move": [0.0, 0.0, 0.0]` to
-`"move": [0.0, 0.01, 0.0]` (y raised by 0.01, so the can sits 1 cm higher), save, let go of the can, and grab it again.
-If it is now too high, try 0.005.
+like H3VR2's plates, the pots by the rim (the same plate-edge grip, turned upright). The small steel plate can be held
+by its edge from either face, whichever way your hand meets it, and the clay pots can also be held from the side
+("palmed"), the way H3VR2 holds its bowls: fingers on the outer wall, thumb over the rim. The standees and the clay thrower have no single sensible grip, so they are held wherever your hand
+takes them. The grips are built into the mod.
 
 ## Differences from H3VR
 
@@ -140,17 +104,16 @@ If it is now too high, try 0.005.
 - **Distant hills** use one texture tinted to the original's average color.
 - **Post-processing.** With Post Processing set to H3VR (the default), H3VR's own color grading and bloom are used
   with H3VR's values, in H3VR's order (this needs the mod's shader file; without it, close approximate values are used).
-  At night the picture is kept as dark as H3VR's night pictures.
+  Day and night use the same values, as in H3VR.
 - **Sound.** H3VR's ambient loop plays (or H3VR2's forest ambience); gunshot echoes use H3VR2's outdoor forest tails.
   H3VR's reverb zone is not used.
 - **Targets.** The steel plates use H3VR2's steel surface (impact sound and sparks) and Unity physics; H3VR's paint
   hit marks and sounds are replaced by H3VR2's own. The older launcher built into the concrete pad and the extra steel
   stands are switched off in H3VR's own scene, so they are not here either (the Thing Flinger standing on the pad is).
-- **Night is approximated.** The star sky and H3VR's ambient light are H3VR's own. H3VR's one spot light over the item
-  station (with its light cookie) has no visible effect in H3VR2's renderer here, so a dim, cool moon from high behind
-  the firing line stands in for it: the range is dark, but you can find the Vendo, see the target frames, and walk
-  without a flashlight. There is no pool of light at the station. Set `NightMoonIntensity` to 0 for H3VR's full
-  darkness.
+- **Night.** The star sky, the ambient light, and the lamp over the item station are H3VR's own, so the range is as dark
+  as in H3VR. The lamp hangs just in front of the Vendo, which stands where H3VR's item station was, and lights the
+  ground there. Its light cookie and its soft shadows are not reproduced: its pool has a smooth round edge, and it
+  casts no shadows. `NightMoon` adds a moon, which H3VR does not have.
 - **Props and items.** H3VR's default layout is rebuilt from your H3VR install: clay pots, soda cans, wooden soldier
   standees, steel rods, the gong, folding tables, the trash bin, the clay thrower, and clay pigeons. The steel target stands
   H3VR ships switched off are not built (ExtraSteelStands setting). Clay pots, clay pigeons, the standees' parts, and

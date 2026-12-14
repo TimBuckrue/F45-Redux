@@ -75,6 +75,74 @@ namespace Friendly45Range
             return sh;
         }
 
+        /// <summary>3.1: H3VR's trilight ambient as Unity shades it: the convention in which a flat ambient color c
+        /// shades every surface as c, i.e. each normal receives the cosine-weighted average of the gradient (for the day:
+        /// facing up (equator + 2 sky) / 3). The projection above has the right shape, but its scale was a guess (the old
+        /// "4/N assumes irradiance/pi" note); measured in the game it came out about 1.9 x too strong, which made shadows
+        /// 2.3 x too bright and everything bluer than in H3VR (notes\DESIGN.md 3.1, "Lighting"). So the projection is
+        /// scaled per channel until Unity's own SphericalHarmonicsL2.Evaluate returns that average: no SH convention is
+        /// assumed. `factor` is the scale applied (green), for the log.</summary>
+        internal static SphericalHarmonicsL2 TrilightAsUnity(Color sky, Color eq, Color ground, float scale, out Vector3 factor)
+        {
+            var sh = Trilight(sky, eq, ground, 1f);
+            const int N = 2048, M = 96;
+            float golden = Mathf.PI * (3f - Mathf.Sqrt(5f));
+            var src = new Vector3[N]; var col = new Color[N];
+            for (int i = 0; i < N; i++)
+            {
+                float y = 1f - 2f * (i + 0.5f) / N, r = Mathf.Sqrt(Mathf.Max(0f, 1f - y * y)), t = golden * i;
+                src[i] = new Vector3(Mathf.Cos(t) * r, y, Mathf.Sin(t) * r);
+                col[i] = y >= 0 ? Color.Lerp(eq, sky, y) : Color.Lerp(eq, ground, -y);
+            }
+            var dirs = new Vector3[M]; var got = new Color[M];
+            for (int i = 0; i < M; i++)
+            {
+                float y = 1f - 2f * (i + 0.5f) / M, r = Mathf.Sqrt(Mathf.Max(0f, 1f - y * y)), t = golden * i * 7f;
+                dirs[i] = new Vector3(Mathf.Cos(t) * r, y, Mathf.Sin(t) * r);
+            }
+            sh.Evaluate(dirs, got);
+            double[] num = new double[3], den = new double[3];
+            for (int i = 0; i < M; i++)
+            {
+                // (1/pi) x integral of c(w) max(n.w, 0) dw over the sphere, by the same uniform samples (4 pi / N each)
+                double tr = 0, tg = 0, tb = 0;
+                for (int j = 0; j < N; j++)
+                {
+                    float c = Vector3.Dot(dirs[i], src[j]);
+                    if (c <= 0f) continue;
+                    tr += col[j].r * c; tg += col[j].g * c; tb += col[j].b * c;
+                }
+                tr *= 4.0 / N; tg *= 4.0 / N; tb *= 4.0 / N;
+                num[0] += tr * got[i].r; den[0] += got[i].r * got[i].r;
+                num[1] += tg * got[i].g; den[1] += got[i].g * got[i].g;
+                num[2] += tb * got[i].b; den[2] += got[i].b * got[i].b;
+            }
+            factor = new Vector3((float)(num[0] / System.Math.Max(den[0], 1e-12)), (float)(num[1] / System.Math.Max(den[1], 1e-12)), (float)(num[2] / System.Math.Max(den[2], 1e-12)));
+            for (int k = 0; k < 9; k++)
+            {
+                sh[0, k] *= factor.x * scale; sh[1, k] *= factor.y * scale; sh[2, k] *= factor.z * scale;
+            }
+            return sh;
+        }
+
+        /// <summary>the cosine-weighted average of H3VR's gradient seen by a surface facing `n` (what Unity shades it with)</summary>
+        internal static Color TrilightExpected(Color sky, Color eq, Color ground, Vector3 n)
+        {
+            const int N = 2048;
+            float golden = Mathf.PI * (3f - Mathf.Sqrt(5f));
+            double r = 0, g = 0, b = 0;
+            for (int j = 0; j < N; j++)
+            {
+                float y = 1f - 2f * (j + 0.5f) / N, rr = Mathf.Sqrt(Mathf.Max(0f, 1f - y * y)), t = golden * j;
+                var w = new Vector3(Mathf.Cos(t) * rr, y, Mathf.Sin(t) * rr);
+                float c = Vector3.Dot(n, w);
+                if (c <= 0f) continue;
+                var col = y >= 0 ? Color.Lerp(eq, sky, y) : Color.Lerp(eq, ground, -y);
+                r += col.r * c; g += col.g * c; b += col.b * c;
+            }
+            return new Color((float)(r * 4.0 / N), (float)(g * 4.0 / N), (float)(b * 4.0 / N));
+        }
+
         internal static SphericalHarmonicsL2 FromArray(float[] a, float scale)
         {
             var sh = new SphericalHarmonicsL2();

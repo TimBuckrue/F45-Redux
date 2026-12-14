@@ -9,7 +9,7 @@
 // item's grab point is copied (its HandPoseAsset, shape, pose matching, grip sound) onto new grab points on the prop,
 // placed from the prop's own geometry with the same relation to it as the item's grab point has to the item (a glass's
 // axis and height for the can; a plate's edge for the clay pigeons, the 10-inch plate, and, turned upright, the pots'
-// rims). Everything is tunable in Friendly45Range.grips.json next to the DLL (read again when it changes).
+// rims). 3.1: the grips are built in (the values the user tuned in the headset; the dev-only settings file is gone).
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -19,12 +19,12 @@ using System.Reflection;
 using System.Text.RegularExpressions;
 using Footlong;
 using Footlong.Content;
-using Newtonsoft.Json;
+
 using UnityEngine;
 
 namespace Friendly45Range
 {
-    /// <summary>one prop's entry in Friendly45Range.grips.json</summary>
+    /// <summary>one prop's grip, as built from its recipe</summary>
     public class GripEntry
     {
         public bool enabled = true;
@@ -40,12 +40,6 @@ namespace Friendly45Range
         public string about;           // written by the plugin: what x, y, z are for this prop (not read)
     }
 
-    public class GripFile
-    {
-        public string[] help;
-        public Dictionary<string, GripEntry> props = new Dictionary<string, GripEntry>();
-    }
-
     internal enum GripKind { Free, Cylinder, DiscRim, PotRim }
 
     /// <summary>the authored first pass: which item each prop borrows from and how its geometry is read</summary>
@@ -54,6 +48,14 @@ namespace Friendly45Range
         public string Id, Item, GrabPoint, Shape, About;
         public GripKind Kind;
         public int Copies;
+        // 3.1: the grab point in the prop's frame (meters), its rotation (Unity Euler degrees), and the axis the copies are
+        // turned about: the user's values, tuned in the headset (they equal what the geometry rule computes, Defaults)
+        public Vector3 Position, Euler, Axis;
+        // 3.1: the disc held from either face (BothFaces); the pots also palmed on their outer wall (Side*: the borrowed
+        // item and grab point, SideCopies around the axis)
+        public bool BothFaces;
+        public string SideItem, SideGrabPoint;
+        public int SideCopies;
     }
 
     /// <summary>a prop's geometry from its own mesh (body-local, unscaled), as the grip rules need it</summary>
@@ -63,10 +65,34 @@ namespace Friendly45Range
         public float Scale = 1f;
         public Vector3 Axis, Side, Center;
         public float Lo, Hi, Radius, RimTop, RimRadius;
+        public float WallA, WallR, WallSlope;      // 3.1 pots: mid-height of the outer wall, its radius there, and its taper (dr/da)
+        // 3.3 pots: the outer and inner radius as functions of the height along the axis (one point per vertex ring of the
+        // lathe-like mesh, largest and smallest radius there), and the inside floor's height. 3.2 read the taper from thin
+        // bands at 30, 50, and 70 % of the height, which on the pots' 204-vertex mesh (rings at the base, the rim band's
+        // foot, and its top only) held no vertices, so every band fell back to the largest radius: taper 0
+        public readonly List<Vector2> Outer = new List<Vector2>(), Inner = new List<Vector2>();
+        public float Floor = float.NaN;
+
+        /// <summary>the outer radius at height a (linear between the vertex rings; clamped at the ends)</summary>
+        public float OuterAt(float a) => Interp(Outer, a);
+        /// <summary>the inner radius at height a, or -1 below the inside floor or where the mesh has no inner surface</summary>
+        public float InnerAt(float a) => Inner.Count == 0 || float.IsNaN(Floor) || a < Floor ? -1f : Interp(Inner, a);
+
+        static float Interp(List<Vector2> p, float a)
+        {
+            if (p.Count == 0) return 0f;
+            if (a <= p[0].x) return p[0].y;
+            for (int i = 1; i < p.Count; i++)
+                if (a <= p[i].x) { float t = (a - p[i - 1].x) / Mathf.Max(1e-6f, p[i].x - p[i - 1].x); return Mathf.Lerp(p[i - 1].y, p[i].y, t); }
+            return p[p.Count - 1].y;
+        }
+
+        public string Profile() => "outer " + string.Join(" ", Outer.Select(v => $"({v.x * Scale * 1000f:0}, {v.y * Scale * 1000f:0})").ToArray()) +
+                                   "; inner " + string.Join(" ", Inner.Select(v => $"({v.x * Scale * 1000f:0}, {v.y * Scale * 1000f:0})").ToArray()) + " mm (height, radius)";
 
         public override string ToString() =>
             $"{Kind}, scale {Scale:0.###}, axis {Fmt(Axis)}, center {Fmt(Center)}, along the axis {Lo * Scale:0.####}..{Hi * Scale:0.####} m, radius {Radius * Scale:0.####} m" +
-            (Kind == GripKind.DiscRim ? $", top of the widest band {RimTop * Scale:0.####} m" : Kind == GripKind.PotRim ? $", rim top {RimTop * Scale:0.####} m, rim radius {RimRadius * Scale:0.####} m" : "");
+            (Kind == GripKind.DiscRim ? $", top of the widest band {RimTop * Scale:0.####} m" : Kind == GripKind.PotRim ? $", rim top {RimTop * Scale:0.####} m, rim radius {RimRadius * Scale:0.####} m, wall taper {Mathf.Atan(WallSlope) * Mathf.Rad2Deg:0.#} deg; {Profile()}" : "");
 
         internal static string Fmt(Vector3 v) => $"({v.x:0.####}, {v.y:0.####}, {v.z:0.####})";
     }
@@ -105,44 +131,45 @@ namespace Friendly45Range
         public GripBorrow Borrow;
         public GrabPoint Source;
         public string Summary;
+        public bool BothFaces;
+        public Vector3 FaceCenter, FaceNormal;               // the disc's mid-plane (prop frame, meters)
+        public GrabPoint SideSource;
+        public Vector3 SidePosition;
+        public Quaternion SideRotation;
+        public int SideCopies;
+        public string SideSummary;
     }
 
     public class F45Grips : MonoBehaviour
     {
         internal static F45Grips Current;
-        internal const string FileName = "Friendly45Range.grips.json";
-        internal static string DefaultPath => Path.Combine(Plugin.PluginDir ?? ".", FileName);
 
         internal static readonly GripRecipe[] Recipes =
         {
-            new GripRecipe { Id = "SodaCanSarge", Kind = GripKind.Cylinder, Item = "LootItem_JuiceGlass", GrabPoint = "_Grab", Shape = "borrowed", Copies = 1,
+            new GripRecipe { Id = "SodaCanSarge", Kind = GripKind.Cylinder, Item = "LootItem_JuiceGlass", GrabPoint = "_Grab", Shape = "borrowed", Copies = 1, Position = new Vector3(0f, -0.012f, 0f), Euler = new Vector3(-90f, 0f, 0f), Axis = new Vector3(0f, 1f, 0f),
                 About = "the can stands on its bottom: y runs up its axis (+y: the can rises in the hand); x and z are across it" },
-            new GripRecipe { Id = "ClayPotSmall", Kind = GripKind.PotRim, Item = "LootItem_Plate_Small", GrabPoint = "_Grab1", Shape = "point", Copies = 8,
+            new GripRecipe { Id = "ClayPotSmall", Kind = GripKind.PotRim, SideItem = "LootItem_Bowl_Small", SideGrabPoint = "_Grab", SideCopies = 8, Item = "LootItem_Plate_Small", GrabPoint = "_Grab1", Shape = "point", Copies = 8, Position = new Vector3(0.0921f, 0.085f, 0f), Euler = new Vector3(0f, 180f, -150f), Axis = new Vector3(0f, 1f, 0f),
                 About = "the pot stands on its base, open side up: y runs up its axis (+y: the pot rises in the hand); x points from its axis out to the grip on the rim (+x: the hand slides toward the inside of the pot)" },
-            new GripRecipe { Id = "ClayPotLarge", Kind = GripKind.PotRim, Item = "LootItem_Plate_Small", GrabPoint = "_Grab1", Shape = "point", Copies = 8,
+            new GripRecipe { Id = "ClayPotLarge", Kind = GripKind.PotRim, SideItem = "LootItem_Bowl_Large", SideGrabPoint = "_Grab", SideCopies = 8, Item = "LootItem_Plate_Small", GrabPoint = "_Grab1", Shape = "point", Copies = 8, Position = new Vector3(0.1518f, 0.145f, 0f), Euler = new Vector3(0f, 180f, -150f), Axis = new Vector3(0f, 1f, 0f),
                 About = "the pot stands on its base, open side up: y runs up its axis (+y: the pot rises in the hand); x points from its axis out to the grip on the rim (+x: the hand slides toward the inside of the pot)" },
-            new GripRecipe { Id = "ClayPigeonSmall", Kind = GripKind.DiscRim, Item = "LootItem_Plate_Small", GrabPoint = "_Grab1", Shape = "point", Copies = 8,
+            new GripRecipe { Id = "ClayPigeonSmall", Kind = GripKind.DiscRim, Item = "LootItem_Plate_Small", GrabPoint = "_Grab1", Shape = "point", Copies = 8, Position = new Vector3(0.05f, 0.0002f, 0f), Euler = new Vector3(0f, 0f, 120f), Axis = new Vector3(0f, 1f, 0f),
                 About = "the pigeon lies dome up: y is its axis (+y: it rises in the hand, toward the thumb side); x points from its center out to the grip on the edge (+x: the edge goes deeper into the hand)" },
-            new GripRecipe { Id = "ClayPigeonLarge", Kind = GripKind.DiscRim, Item = "LootItem_Plate_Large", GrabPoint = "_Grab1", Shape = "point", Copies = 8,
+            new GripRecipe { Id = "ClayPigeonLarge", Kind = GripKind.DiscRim, Item = "LootItem_Plate_Large", GrabPoint = "_Grab1", Shape = "point", Copies = 8, Position = new Vector3(0.1325f, -0.0033f, 0f), Euler = new Vector3(0f, 0f, 120f), Axis = new Vector3(0f, 1f, 0f),
                 About = "the pigeon lies dome up: y is its axis (+y: it rises in the hand, toward the thumb side); x points from its center out to the grip on the edge (+x: the edge goes deeper into the hand)" },
-            new GripRecipe { Id = "SteelPlate10InchRound", Kind = GripKind.DiscRim, Item = "LootItem_Plate_Large", GrabPoint = "_Grab1", Shape = "point", Copies = 8,
+            new GripRecipe { Id = "SteelPlate10InchRound", Kind = GripKind.DiscRim, BothFaces = true, Item = "LootItem_Plate_Large", GrabPoint = "_Grab1", Shape = "point", Copies = 8, Position = new Vector3(0.122f, 0f, 0.0075f), Euler = new Vector3(90f, -120f, 0f), Axis = new Vector3(0f, 0f, 1f),
                 About = "z is the plate's axis (its face; +z: the plate moves toward the thumb side); x points from its center out to the grip on the edge (+x: the edge goes deeper into the hand)" },
         };
 
-        internal string FilePath;
-        DateTime stamp;
         float nextPoll;
-        bool fileBad, firstDone;
+        bool firstDone;
         LevelBuilder b;
-        GripFile file;                                                                   // as last read (or written)
         readonly Dictionary<string, PropShape> shapes = new Dictionary<string, PropShape>();
         readonly Dictionary<string, GripBorrow> borrows = new Dictionary<string, GripBorrow>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, GripSetting> inUse = new Dictionary<string, GripSetting>();
-        readonly Dictionary<string, string> lastJson = new Dictionary<string, string>();
         readonly HashSet<string> waiting = new HashSet<string>();                         // ids waiting for an item to load
         readonly List<F45Grabbable> registered = new List<F45Grabbable>();
         readonly HashSet<F45Grabbable> pending = new HashSet<F45Grabbable>();
-        internal int Reloads, Applied, Rejected, FileWrites;
+        internal int Applied, Rejected;
         internal readonly List<string> Events = new List<string>();
         static readonly Dictionary<string, ItemDef> itemDefs = new Dictionary<string, ItemDef>(StringComparer.OrdinalIgnoreCase);
 
@@ -169,7 +196,6 @@ namespace Friendly45Range
         void Init(LevelBuilder lb, SceneData data, byte[] bin)
         {
             b = lb;
-            FilePath = DefaultPath;
             itemDefs.Clear();       // looked up again each level (the content system may have been initialized again)
             foreach (var g in b.Grabbables) Register(g);
             // the props' shapes (one per prop id), from their own meshes in the cache
@@ -195,16 +221,15 @@ namespace Friendly45Range
                 shapes[r.Id] = s;
                 Note($"{r.Id}: shape {s}");
             }
-            ReadFile(out _);
-            foreach (var id in Ids()) { var e = EntryFor(id); if (e != null && !string.IsNullOrEmpty(e.item)) StartBorrow(e.item); }
-            Note($"settings file {FilePath} ({(File.Exists(FilePath) ? "found" : "not there yet: written with the computed defaults once the borrowed items have loaded")}); {registered.Count} pickup props");
+            foreach (var id in Ids()) { var e = EntryFor(id); if (e != null && !string.IsNullOrEmpty(e.item)) StartBorrow(e.item); var rc = RecipeOf(id); if (rc?.SideItem != null) StartBorrow(rc.SideItem); }
+            Note($"built-in grips for {Recipes.Length} prop kinds; {registered.Count} pickup props");
         }
 
         /// <summary>the prop ids this level has grabbable props of (with a recipe or a user entry)</summary>
         IEnumerable<string> Ids()
         {
             var have = new HashSet<string>(registered.Where(g => g != null && g.PropId != null).Select(g => g.PropId));
-            return have.Where(id => Recipes.Any(r => r.Id == id) || (file?.props != null && file.props.ContainsKey(id)));
+            return have.Where(id => Recipes.Any(r => r.Id == id));
         }
 
         internal void Register(F45Grabbable g)
@@ -216,25 +241,20 @@ namespace Friendly45Range
 
         static GripRecipe RecipeOf(string id) => Recipes.FirstOrDefault(r => r.Id == id);
 
-        /// <summary>the entry for a prop: the file's, filled with the recipe where the file says nothing</summary>
+        /// <summary>how many grab points a recipe puts on its prop</summary>
+        internal static int GripCount(GripRecipe r) => r.Copies * (r.BothFaces ? 2 : 1) + (r.SideItem != null ? r.SideCopies : 0);
+
+        /// <summary>the built-in grip of a prop (its recipe)</summary>
         GripEntry EntryFor(string id)
         {
             var r = RecipeOf(id);
-            GripEntry e = null;
-            if (file?.props != null) file.props.TryGetValue(id, out e);
-            if (e == null && r == null) return null;
-            var o = new GripEntry
+            if (r == null) return null;
+            return new GripEntry
             {
-                enabled = e?.enabled ?? true,
-                item = !string.IsNullOrEmpty(e?.item) ? e.item : r?.Item,
-                grabPoint = e != null && e.grabPoint != null ? e.grabPoint : r?.GrabPoint,
-                shape = !string.IsNullOrEmpty(e?.shape) ? e.shape : (r?.Shape ?? "point"),
-                position = e?.position, rotation = e?.rotation,
-                axis = e?.axis, copies = e != null ? e.copies : (r?.Copies ?? 1),
-                move = e?.move, turn = e?.turn,
+                enabled = true, item = r.Item, grabPoint = r.GrabPoint, shape = r.Shape ?? "point",
+                position = new[] { r.Position.x, r.Position.y, r.Position.z }, rotation = new[] { r.Euler.x, r.Euler.y, r.Euler.z },
+                axis = new[] { r.Axis.x, r.Axis.y, r.Axis.z }, copies = r.Copies, move = null, turn = null,
             };
-            if (e == null && r != null) o.axis = null;      // from the shape
-            return o;
         }
 
         // ------------------------------------------------------------------------------------------------ geometry
@@ -267,6 +287,43 @@ namespace Friendly45Range
             {
                 s.RimTop = hi;
                 s.RimRadius = along.Where(x => x.a >= hi - 0.1f * (hi - lo)).Select(x => x.r).DefaultIfEmpty(rad).Max();
+                // 3.3: the profile from the vertex rings (heights within 1 % of the height are one ring). The outer surface
+                // is the upper convex hull of the rings' largest radii (a ring that lies inside it, such as the inside
+                // floor's edge, is part of the inner surface); a ring on the hull with a second, smaller nonzero radius has
+                // that as its inner surface; the lowest inner ring is the inside floor
+                float tol = 0.01f * (hi - lo), gap = 0.02f * rad;
+                var rings = new List<(float a, float rmax, List<float> rs)>();
+                foreach (var x in along.OrderBy(x => x.a))
+                {
+                    if (rings.Count == 0 || x.a - rings[rings.Count - 1].a > tol) rings.Add((x.a, x.r, new List<float> { x.r }));
+                    else { var last = rings[rings.Count - 1]; last.rs.Add(x.r); rings[rings.Count - 1] = (last.a, Mathf.Max(last.rmax, x.r), last.rs); }
+                }
+                var hull = new List<Vector2>();
+                foreach (var g in rings)
+                {
+                    var p = new Vector2(g.a, g.rmax);
+                    while (hull.Count >= 2)
+                    {
+                        Vector2 p1 = hull[hull.Count - 2], p2 = hull[hull.Count - 1];
+                        if ((p2.x - p1.x) * (p.y - p1.y) - (p2.y - p1.y) * (p.x - p1.x) >= 0f) hull.RemoveAt(hull.Count - 1); else break;
+                    }
+                    hull.Add(p);
+                }
+                s.Outer.AddRange(hull);
+                foreach (var g in rings)
+                {
+                    float inner = g.rmax < s.OuterAt(g.a) - gap ? g.rmax : g.rs.Where(r => r > gap && r < g.rmax - gap).DefaultIfEmpty(-1f).Min();
+                    if (inner > 0f) { s.Inner.Add(new Vector2(g.a, inner)); if (float.IsNaN(s.Floor)) s.Floor = g.a; }
+                }
+                // the outer wall below the rim band: the rim band is the top run of rings at the rim's radius; the wall is
+                // the cone from the base to the band's foot, measured at its mid-height
+                float footA = hi;
+                for (int i = s.Outer.Count - 1; i >= 0 && s.Outer[i].y >= s.RimRadius * 0.985f; i--) footA = s.Outer[i].x;
+                if (footA - lo < 0.2f * (hi - lo)) footA = hi;          // no band: the wall runs to the top
+                float b0 = s.OuterAt(lo), b1 = s.OuterAt(footA);
+                s.WallSlope = footA > lo ? (b1 - b0) / (footA - lo) : 0f;
+                s.WallA = lo + 0.5f * (footA - lo);
+                s.WallR = s.OuterAt(s.WallA);
             }
             return s;
         }
@@ -333,6 +390,109 @@ namespace Friendly45Range
             }
             how = "no rule for this prop: give position and rotation";
             return false;
+        }
+
+        /// <summary>3.3: a pot palmed from its side, with the bowl's own hold moved from the bowl's rim to the pot's rim.
+        /// What the bowl's pose is (read from its HandPoseAsset bones, LootItem_Bowl_Small/Large, DESIGN.md 3.3): the hand
+        /// comes from outside, its four fingers wrap the bowl's outer wall below the rim, and the thumb reaches over the rim
+        /// to the inside; the "palm" point the game holds by (GetPalmHoldPose) is the grip's center, inside the wall. It is
+        /// neither a hand under the bowl nor a palm flat on a wall, so 3.2's placement (that point put 5 mm outside the pot's
+        /// wall at mid-height) pushed the thumb into the wall and left the fingers off it. Both items have a vertical rim
+        /// band (the bowl 23 mm, the pots 50 mm tall), so the hold keeps its exact relation to the rim's outer top edge:
+        /// the bowl's edge goes to the pot's edge, the bowl's up to the pot's axis, the bowl's outward direction (from its
+        /// axis toward the hand) to the pot's</summary>
+        internal static bool SideGrip(PropShape s, GripBorrow bw, GrabPoint src, out Vector3 pos, out Quaternion rot, out string how)
+        {
+            pos = Vector3.zero; rot = Quaternion.identity;
+            var root = bw.Prefab.transform;
+            var gp = root.InverseTransformPoint(src.transform.position);
+            var gr = Quaternion.Inverse(root.rotation) * src.transform.rotation;
+            var hp = src.GetPalmHoldPose(Footlong.Input.XRHand.Right);
+            var P = gp + gr * hp.position;                       // the right palm in the item's frame
+            var bb = bw.Bounds; var c = bb.center; var Yi = Vector3.up;
+            var radial = P - c; radial -= Vector3.Dot(radial, Yi) * Yi;
+            float Rb = Mathf.Max(bb.extents.x, bb.extents.z);
+            if (radial.magnitude < 0.01f) { how = $"the item's palm is {radial.magnitude * 1000f:0} mm from its axis: no side hold to copy"; return false; }
+            var ui = radial.normalized;
+            float S = s.Scale; Vector3 Y = s.Axis, U = s.Side;
+            var edgeItem = new Vector3(c.x, bb.max.y, c.z) + ui * Rb;              // the bowl's rim, outer top edge
+            var edgePot = S * (s.Center + s.RimTop * Y + s.RimRadius * U);         // the pot's
+            var R = Quaternion.LookRotation(Vector3.Cross(U, Y), Y) * Quaternion.Inverse(Quaternion.LookRotation(Vector3.Cross(ui, Yi), Yi));
+            pos = edgePot + R * (gp - edgeItem);
+            rot = R * gr;
+            // the hand as the pose draws it, in the pot's frame: the deepest bone inside the pot's shell (wall, base)
+            var (depth, bone, fingersOut, thumbIn) = PoseCheck(s, src, pos, rot);
+            var dEdge = P - edgeItem;
+            how = $"the bowl's hold at the pot's rim (the hand on the outer wall below the rim, the thumb over it): palm point {-Vector3.Dot(dEdge, ui) * 1000f:0} mm in from the rim's outer edge and {-dEdge.y * 1000f:0} mm below its top, as on the bowl " +
+                  $"({Rb * 2000f:0} mm across, {bb.size.y * 1000f:0} mm tall); pot wall taper {Mathf.Atan(s.WallSlope) * Mathf.Rad2Deg:0.#} deg; " +
+                  $"the pose's right hand on the pot: deepest bone center {depth * 1000f:0} mm inside the pot's shell ({bone}), fingertips {fingersOut} outside the wall, thumb tip {thumbIn}";
+            return true;
+        }
+
+        static readonly int[] BoneParent = { 1, -1, 1, 2, 3, 4, 1, 6, 7, 8, 9, 1, 11, 12, 13, 14, 1, 16, 17, 18, 19, 1, 21, 22, 23, 24 };
+        static readonly string[] BoneNames = { "palm", "wrist", "thumb metacarpal", "thumb proximal", "thumb distal", "thumb tip", "index metacarpal", "index proximal", "index intermediate", "index distal", "index tip",
+            "middle metacarpal", "middle proximal", "middle intermediate", "middle distal", "middle tip", "ring metacarpal", "ring proximal", "ring intermediate", "ring distal", "ring tip",
+            "little metacarpal", "little proximal", "little intermediate", "little distal", "little tip" };
+
+        /// <summary>the 26 bones of a grab point's hand pose in the grab point's frame, placed as the game holds it (the
+        /// pose's palm at GetPalmHoldPose); null when the pose has no bone data</summary>
+        internal static Vector3[] PoseBones(GrabPoint src, Footlong.Input.XRHand hand)
+        {
+            var pose = src.mainPose != null ? src.mainPose.GetHandPose(hand) : null;
+            if (pose == null || pose.bonePositions == null || pose.boneRotations == null || pose.bonePositions.Length < 26 || pose.boneRotations.Length < 26) return null;
+            var wp = new Vector3[26]; var wq = new Quaternion[26]; var done = new bool[26];
+            void World(int i)
+            {
+                if (done[i]) return;
+                int p = BoneParent[i];
+                if (p < 0) { wp[i] = pose.bonePositions[i]; wq[i] = pose.boneRotations[i]; }
+                else { World(p); wp[i] = wp[p] + wq[p] * pose.bonePositions[i]; wq[i] = wq[p] * pose.boneRotations[i]; }
+                done[i] = true;
+            }
+            for (int i = 0; i < 26; i++) World(i);
+            Vector3 palmP = pose.GetPalmPosition(); Quaternion palmQ = pose.GetPalmRotation();
+            var hp = src.GetPalmHoldPose(hand);
+            var outp = new Vector3[26];
+            for (int i = 0; i < 26; i++) outp[i] = hp.position + hp.rotation * (Quaternion.Inverse(palmQ) * (wp[i] - palmP));
+            return outp;
+        }
+
+        /// <summary>how far a point (the pot's frame, meters) is inside the pot's shell (0 outside it)</summary>
+        internal static float ShellDepth(PropShape s, Vector3 p)
+        {
+            var d = p / s.Scale - s.Center;
+            float a = Vector3.Dot(d, s.Axis);
+            if (a < s.Lo || a > s.Hi) return 0f;
+            float r = (d - a * s.Axis).magnitude, outer = s.OuterAt(a);
+            if (r >= outer) return 0f;
+            float inner = s.InnerAt(a);
+            float depth = inner < 0f ? Mathf.Min(outer - r, a - s.Lo) : r <= inner ? 0f : Mathf.Min(outer - r, r - inner);
+            return Mathf.Max(0f, depth) * s.Scale;
+        }
+
+        /// <summary>the right hand's pose bones on the prop for a grab point at (pos, rot): the deepest inside the shell, and
+        /// where the fingertips and the thumb tip are</summary>
+        internal static (float depth, string bone, string fingersOut, string thumbIn) PoseCheck(PropShape s, GrabPoint src, Vector3 pos, Quaternion rot)
+        {
+            var bones = PoseBones(src, Footlong.Input.XRHand.Right);
+            if (bones == null) return (0f, "no bone data", "?", "?");
+            float worst = 0f; string which = "none";
+            for (int i = 0; i < 26; i++)
+            {
+                float dd = ShellDepth(s, pos + rot * bones[i]);
+                if (dd > worst) { worst = dd; which = BoneNames[i]; }
+            }
+            string Gap(int i)
+            {
+                var p = (pos + rot * bones[i]) / s.Scale - s.Center;
+                float a = Vector3.Dot(p, s.Axis), r = (p - a * s.Axis).magnitude;
+                return $"{(r - s.OuterAt(a)) * s.Scale * 1000f:0}";
+            }
+            string fingers = string.Join("/", new[] { 10, 15, 20, 25 }.Select(Gap).ToArray()) + " mm";
+            var tp = (pos + rot * bones[5]) / s.Scale - s.Center;
+            float ta = Vector3.Dot(tp, s.Axis), tr = (tp - ta * s.Axis).magnitude, ti = s.InnerAt(ta);
+            string thumb = ta > s.Hi ? $"{(ta - s.Hi) * s.Scale * 1000f:0} mm above the rim" : ti > 0f && tr < ti ? $"inside the pot, {(ti - tr) * s.Scale * 1000f:0} mm from its inner wall" : $"{(tr - s.OuterAt(ta)) * s.Scale * 1000f:0} mm from the outer wall";
+            return (worst, which, fingers, thumb);
         }
 
         static IEnumerable<Vector3> Corners(Bounds bb)
@@ -406,82 +566,6 @@ namespace Friendly45Range
             }
         }
 
-        // ------------------------------------------------------------------------------------------------ the file
-        bool ReadFile(out string why)
-        {
-            why = null;
-            try
-            {
-                if (!File.Exists(FilePath)) { stamp = default; return false; }
-                stamp = File.GetLastWriteTimeUtc(FilePath);
-                var text = File.ReadAllText(FilePath);
-                var f = JsonConvert.DeserializeObject<GripFile>(text);
-                if (f == null) throw new JsonException("empty file");
-                if (f.props == null) f.props = new Dictionary<string, GripEntry>();
-                file = f; fileBad = false;
-                return true;
-            }
-            catch (Exception e)
-            {
-                fileBad = true;
-                why = e.Message;
-                Note($"{FilePath} could not be read ({e.Message}); the settings in use stay as they were, and the file is not overwritten");
-                return false;
-            }
-        }
-
-        static float R4(float v) => (float)System.Math.Round(v, 4);
-        static float R1(float v) => (float)System.Math.Round(v, 1);
-        static float Ang(float a) { a %= 360f; if (a > 180f) a -= 360f; if (a < -180f) a += 360f; return R1(a); }
-
-        /// <summary>write the file with every prop of this level filled in (the user's values kept); only when something is missing</summary>
-        void WriteFile(string why)
-        {
-            if (fileBad) return;
-            var f = file ?? new GripFile();
-            f.help = new[]
-            {
-                "Friendly 45 Range: how each prop sits in the hand. Edit, save, and grab the prop again (read about once a second while a Friendly 45 level is loaded).",
-                "position: the grab point in the prop's frame, meters. rotation: its turn in the prop's frame, degrees (Unity Euler x, y, z). Both are computed from the prop's shape the first time; set them to null to compute them again (for example after changing item).",
-                "move: slides the prop in the hand along its own x, y, z (meters; 0.01 = 1 cm). turn: turns the prop in the hand about its own x, y, z (degrees), pivoting at the grip. 'about' says which way x, y, z point for that prop.",
-                "item / grabPoint: the H3VR2 item whose hand pose is borrowed (left and right hands come from that pose). shape: point (one fixed grip) or borrowed (the item's own grab shape).",
-                "copies / axis: that many grab points around the prop's axis; the hand takes the nearest. enabled: false = the game's free hold (held where touched).",
-            };
-            if (f.props == null) f.props = new Dictionary<string, GripEntry>();
-            foreach (var id in Ids())
-            {
-                f.props.TryGetValue(id, out var e);
-                var full = EntryFor(id);
-                if (full == null) continue;
-                var r = RecipeOf(id);
-                if (e == null) e = new GripEntry();
-                e.enabled = full.enabled; e.item = full.item; e.grabPoint = full.grabPoint; e.shape = full.shape; e.copies = full.copies;
-                if (inUse.TryGetValue(id, out var st) && (e.position == null || e.rotation == null))
-                {
-                    // what is in use without the nudges (move/turn stay separate)
-                    var p0 = st.Position; var q0 = st.Rotation.eulerAngles;
-                    e.position = new[] { R4(p0.x), R4(p0.y), R4(p0.z) };
-                    e.rotation = new[] { Ang(q0.x), Ang(q0.y), Ang(q0.z) };
-                }
-                if (e.axis == null && inUse.TryGetValue(id, out var st2)) e.axis = new[] { R4(st2.Axis.x), R4(st2.Axis.y), R4(st2.Axis.z) };
-                if (e.move == null) e.move = new[] { 0f, 0f, 0f };
-                if (e.turn == null) e.turn = new[] { 0f, 0f, 0f };
-                e.about = r?.About ?? e.about;
-                f.props[id] = e;
-            }
-            try
-            {
-                var text = JsonConvert.SerializeObject(f, Formatting.Indented, new JsonSerializerSettings { Culture = CultureInfo.InvariantCulture });
-                // number lists on one line, so each entry reads at a glance
-                text = Regex.Replace(text, @"\[\s*(-?[0-9.eE+\-]+(?:\s*,\s*-?[0-9.eE+\-]+)*)\s*\]", m => "[" + Regex.Replace(m.Groups[1].Value, @"\s*,\s*", ", ") + "]");
-                File.WriteAllText(FilePath, text);
-                stamp = File.GetLastWriteTimeUtc(FilePath);
-                file = f; FileWrites++;
-                Note($"{FilePath} written ({why})");
-            }
-            catch (Exception e) { Note($"{FilePath} could not be written: {e.Message}"); stamp = default; }
-        }
-
         // ------------------------------------------------------------------------------------------------ validation
         static bool Num3(float[] a, float limit, out Vector3 v, out string why, string what)
         {
@@ -515,7 +599,7 @@ namespace Friendly45Range
             if (e.copies < 1 || e.copies > 32) { why = "copies must be 1 to 32"; return false; }
             st.Copies = e.copies;
             shapes.TryGetValue(id, out var shape);
-            string how = "from the file";
+            string how = "built in";
             if (e.position == null || e.rotation == null)
             {
                 if (shape == null || !Defaults(shape, bw, src, out var dp, out var dq, out how)) { why = "position and rotation are needed (" + (shape == null ? "this prop has no built-in rule" : how) + ")"; return false; }
@@ -527,7 +611,20 @@ namespace Friendly45Range
             if (e.axis == null) axis = shape != null ? shape.Axis : Vector3.up;
             if (axis.sqrMagnitude < 1e-6f) { why = "axis must not be zero"; return false; }
             st.Axis = axis.normalized;
-            st.Summary = $"{e.item}/{src.name} (pose {src.mainPose.name}), {st.Copies} grab point(s) around {PropShape.Fmt(st.Axis)}, shape {(st.Shape == "point" ? "point" : "borrowed " + ShapeName(src))}, position {PropShape.Fmt(st.Position)} m, rotation ({eul.x:0.#}, {eul.y:0.#}, {eul.z:0.#}), move {PropShape.Fmt(st.Move)}, turn {PropShape.Fmt(st.Turn)} ({how})";
+            var rec = RecipeOf(id);
+            if (rec != null && rec.BothFaces && shape != null) { st.BothFaces = true; st.FaceCenter = shape.Scale * shape.Center; st.FaceNormal = shape.Axis; }
+            if (rec != null && rec.SideItem != null && shape != null && shape.Kind == GripKind.PotRim)
+            {
+                var sbw = StartBorrow(rec.SideItem);
+                if (!sbw.Done) { why = "waiting"; return false; }
+                var ssrc = sbw.Error == null ? sbw.Find(rec.SideGrabPoint) : null;
+                string shw = null;
+                if (ssrc != null && SideGrip(shape, sbw, ssrc, out var spos, out var srot, out shw))
+                { st.SideSource = ssrc; st.SidePosition = spos; st.SideRotation = srot; st.SideCopies = rec.SideCopies; st.SideSummary = $"{rec.SideItem}/{ssrc.name} (pose {ssrc.mainPose.name}) x {rec.SideCopies}: {shw}"; }
+                else st.SideSummary = "no side grip: " + (sbw.Error ?? (ssrc == null ? $"{rec.SideItem} has no grab point '{rec.SideGrabPoint}' with a pose (it has: {sbw.PointNames})" : shw));
+            }
+            st.Summary = $"{e.item}/{src.name} (pose {src.mainPose.name}), {st.Copies} grab point(s) around {PropShape.Fmt(st.Axis)}, shape {(st.Shape == "point" ? "point" : "borrowed " + ShapeName(src))}, position {PropShape.Fmt(st.Position)} m, rotation ({eul.x:0.#}, {eul.y:0.#}, {eul.z:0.#}), move {PropShape.Fmt(st.Move)}, turn {PropShape.Fmt(st.Turn)} ({how})" +
+                         (st.BothFaces ? $"; the same {st.Copies} on the other face (turned over about the rim radius)" : "") + (st.SideSummary != null ? "; side: " + st.SideSummary : "");
             return true;
         }
 
@@ -585,24 +682,65 @@ namespace Friendly45Range
             var tq = Quaternion.Euler(st.Turn);
             var pos = st.Position - st.Move;
             var rot = Quaternion.Inverse(tq) * st.Rotation;
+            bool weight = st.BothFaces || st.SideSource != null;     // the game's own rotation weighting decides face / rim vs wall
             for (int k = 0; k < st.Copies; k++)
             {
                 var around = Quaternion.AngleAxis(360f * k / st.Copies, st.Axis);
-                var go = new GameObject("F45 grip " + k);
-                go.SetActive(false);
-                go.transform.SetParent(g.transform, false);
-                go.transform.localPosition = (around * pos) / S;
-                go.transform.localRotation = around * rot;
-                go.transform.localScale = Vector3.one / S;          // the grab point's own scale stays 1 (poses are in meters)
-                var gp = go.AddComponent<GrabPoint>();
-                CopyGrabPoint(st.Source, gp);
-                if (st.Shape == "point" && shapeField != null) { try { shapeField.SetValue(gp, Enum.ToObject(shapeField.FieldType, 0)); } catch (Exception) { } }
-                go.SetActive(true);
-                g.Interactable.AddGrabPoint(gp);
-                g.GripPoints.Add(gp);
+                AddGrip(g, st.Source, "F45 grip " + k, around * pos, around * rot, S, st.Shape, false, weight);
             }
+            if (st.BothFaces)
+                for (int k = 0; k < st.Copies; k++)
+                {
+                    // the other face: the same grip turned over about the rim radius in the disc's mid-plane, so its
+                    // position is the exact mirror through that plane and the same hand holds it the same way from behind
+                    var around = Quaternion.AngleAxis(360f * k / st.Copies, st.Axis);
+                    Vector3 pf = around * pos; Quaternion rf = around * rot;
+                    var d = pf - st.FaceCenter; var radial = d - Vector3.Dot(d, st.FaceNormal) * st.FaceNormal;
+                    if (radial.sqrMagnitude < 1e-8f) continue;
+                    var flip = Quaternion.AngleAxis(180f, radial.normalized);
+                    AddGrip(g, st.Source, "F45 grip back " + k, st.FaceCenter + flip * d, flip * rf, S, st.Shape, true, true);
+                }
+            if (st.SideSource != null)
+                for (int k = 0; k < st.SideCopies; k++)
+                {
+                    var around = Quaternion.AngleAxis(360f * k / st.SideCopies, st.Axis);
+                    AddGrip(g, st.SideSource, "F45 grip side " + k, around * st.SidePosition, around * st.SideRotation, S, "point", true, true);
+                }
             g.GripNote = st.Summary;
             g.GripSetting = st;
+        }
+
+        static void AddGrip(F45Grabbable g, GrabPoint src, string name, Vector3 pos, Quaternion rot, float S, string shape, bool nearOnly, bool rotationWeighting)
+        {
+            var go = new GameObject(name);
+            go.SetActive(false);
+            go.transform.SetParent(g.transform, false);
+            go.transform.localPosition = pos / S;
+            go.transform.localRotation = rot;
+            go.transform.localScale = Vector3.one / S;          // the grab point's own scale stays 1 (poses are in meters)
+            var gp = go.AddComponent<GrabPoint>();
+            CopyGrabPoint(src, gp);
+            if (shape == "point" && shapeField != null) { try { shapeField.SetValue(gp, Enum.ToObject(shapeField.FieldType, 0)); } catch (Exception) { } }
+            if (rotationWeighting) gp.rotationWeighting = true;
+            go.SetActive(true);
+            g.Interactable.AddGrabPoint(gp);
+            g.GripPoints.Add(gp);
+            if (nearOnly) g.NearOnlyGrips.Add(gp);
+        }
+
+        /// <summary>3.1: a distance (laser) grab keeps the grips it had before (the disc's front face, the pots' rims): the
+        /// other-face and wall grips are switched off for the duration of InteractionHand.DistanceGrab</summary>
+        static readonly List<GrabPoint> suspended = new List<GrabPoint>();
+        internal static void SuspendNearOnly(Component target)
+        {
+            var g = target != null ? target.GetComponentInParent<F45Grabbable>() : null;
+            if (g == null) return;
+            foreach (var gp in g.NearOnlyGrips) if (gp != null && gp.enabled) { gp.enabled = false; suspended.Add(gp); }
+        }
+        internal static void ResumeNearOnly()
+        {
+            foreach (var gp in suspended) if (gp != null) gp.enabled = true;
+            suspended.Clear();
         }
 
         internal static void Detach(F45Grabbable g)
@@ -615,6 +753,7 @@ namespace Friendly45Range
                 Destroy(gp.gameObject);
             }
             g.GripPoints.Clear();
+            g.NearOnlyGrips.Clear();
             g.GripSetting = null;
         }
 
@@ -635,9 +774,6 @@ namespace Friendly45Range
                     {
                         firstDone = true;
                         foreach (var id in Ids()) ApplyId(id, "first setting");
-                        bool missing = !fileBad && (file == null || Ids().Any(id => !file.props.TryGetValue(id, out var e) || e == null || e.position == null || e.rotation == null));
-                        if (missing) WriteFile(file == null ? "first run: the computed defaults" : "entries added for props it did not have");
-                        foreach (var id in Ids()) lastJson[id] = JsonOf(id);
                     }
                     return;
                 }
@@ -647,43 +783,8 @@ namespace Friendly45Range
                 if (Time.realtimeSinceStartup < nextPoll) return;
                 nextPoll = Time.realtimeSinceStartup + 1f;
                 foreach (var g in pending.ToList()) if (g == null) pending.Remove(g); else if (g.Interactable == null || !g.Interactable.IsBeingHeld) OnDropped(g);
-                if (!File.Exists(FilePath))
-                {
-                    if (stamp != default || file == null) { file = file ?? new GripFile(); WriteFile("the file was missing"); }
-                    return;
-                }
-                var t = File.GetLastWriteTimeUtc(FilePath);
-                if (t == stamp) return;
-                Reloads++;
-                if (!ReadFile(out _)) { stamp = t; return; }
-                Note($"{FilePath} changed: read again");
-                foreach (var id in Ids())
-                {
-                    var j = JsonOf(id);
-                    if (lastJson.TryGetValue(id, out var old) && old == j) continue;
-                    lastJson[id] = j;
-                    ApplyId(id, "file changed");
-                }
             }
             catch (Exception e) { Plugin.Log.LogWarning("[Friendly45] grips: " + e.Message); }
-        }
-
-        string JsonOf(string id)
-        {
-            GripEntry e = null;
-            if (file?.props != null) file.props.TryGetValue(id, out e);
-            if (e == null) return "";
-            var c = new GripEntry { enabled = e.enabled, item = e.item, grabPoint = e.grabPoint, shape = e.shape, position = e.position, rotation = e.rotation, axis = e.axis, copies = e.copies, move = e.move, turn = e.turn };
-            return JsonConvert.SerializeObject(c);
-        }
-
-        /// <summary>the self-test reads and edits a copy of the file (never the player's)</summary>
-        internal void UseFile(string path)
-        {
-            FilePath = string.IsNullOrEmpty(path) ? DefaultPath : path;
-            stamp = DateTime.MinValue;
-            nextPoll = 0f;
-            Note("settings file now " + FilePath);
         }
 
         internal string PoseNameOf(string id) => inUse.TryGetValue(id, out var st) && st.Source != null ? st.Source.mainPose.name : null;

@@ -31,6 +31,7 @@ namespace Friendly45Range
         // Revision 2.9: the prop's grab points (src/Grips.cs); none = the game's free hold
         internal string PropId;
         internal readonly List<GrabPoint> GripPoints = new List<GrabPoint>();
+        internal readonly List<GrabPoint> NearOnlyGrips = new List<GrabPoint>();   // 3.1: not offered to distance grabs (the disc's back face, the pots' walls)
         internal GripSetting GripSetting;
         internal string GripNote = "free hold";
 

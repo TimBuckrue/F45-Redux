@@ -7,7 +7,7 @@ before the first real run.
 
 | Path | What |
 | --- | --- |
-| `src\*.cs` | the BepInEx 5 plugin (28 files; 3.1 added `Shading.cs`, `PostFx.cs`, `AutotestShading.cs`) |
+| `src\*.cs` | the BepInEx 5 plugin (30 files; 3.1 added `Shading.cs`, `PostFx.cs`, `AutotestShading.cs`; 3.2 `AutotestGripChoice.cs`; 3.3 `AutotestNight.cs`) |
 | `shaders_project\` | 3.1: a minimal Unity 6000.3.3f1 project (plain files) that builds the mod's own shader bundle in batch mode; see Revision 3.1 |
 | `tools\extract_friendly45.py` | the extractor (CLI); library in `tools\f45x\` |
 | `tools\build.py` | compiles the plugin with RETUBED's bundled Roslyn against a game's Managed folder and BepInEx |
@@ -1097,8 +1097,9 @@ Status:
 
 ### What H3VR has (read from the player's H3VR install; Unity 5.6.7f1)
 
-Scripts are decompiled with `_analysis/tools/ilx`; data is read with UnityPy. The scratch readers are in the session
-scratchpad `f45j\h1\` (`ggm.py`, `ppread.py`, `scenepp.py`, `uiopts.py`), and each consumes every byte of its object.
+Scripts are decompiled with `_analysis/tools/ilx`; data is read with UnityPy. The readers are offline analysis
+scripts kept outside the repository (`ggm.py`, `ppread.py`, `scenepp.py`, `uiopts.py`); each consumes every byte of its
+object.
 The scenes are level11 = `Assets/Scenes/Friendly45/Friendly45_New.unity` (day) and level39 = `Friendly45_Dark.unity`
 (night).
 
@@ -1222,7 +1223,7 @@ Self-test: "fog equals H3VR's" (mode, density, and color within 0.002, or off at
 
 ### What H3VR2's renderer can do (evidence)
 
-Two scanners were run (scratch, session scratchpad `f45j`):
+Two scanners were run (offline analysis scripts, kept outside the repository):
 - `shvar.py` lists each shader's passes and per-pass variant keyword sets, from the `m_PlayerSubPrograms` keyword
   indices.
 - `player_shaders.py` lists every shader in `RETUBED_Data` (globalgamemanagers.assets, resources.assets,
@@ -1380,7 +1381,7 @@ Status (first hand-over):
   and exits 1 on any compile error.
 - Command (the lead runs it; Unity must not be open on that project):
 
-      "C:\Program Files\Unity 6000.3.3f1\Editor\Unity.exe" -batchmode -nographics -quit -buildTarget Win64
+      "<Unity 6000.3.3f1>\Editor\Unity.exe" -batchmode -nographics -quit -buildTarget Win64
           -projectPath "<MOD>\shaders_project" -executeMethod Friendly45.EditorTools.F45BundleBuilder.Build
           -logFile "<MOD>\shaders_project\BundleBuild\unity_build.log"
 
@@ -1611,7 +1612,7 @@ resolve computes `f = ao x (A + S x vis) / (A + S)`. The self-test check now rea
 and six open points 2.5-3.5 m away and judges the medians (crevice under 0.95, open ground 0.97-1.03): round 1's single
 open point sat next to a plant.
 
-**Post-processing: measured offline** (`postsim.py`, `exactsim.py` in the session scratchpad `f45j`, analysis only).
+**Post-processing: measured offline** (offline analysis scripts `postsim.py`, `exactsim.py`, kept outside the repository).
 The H3VR2 picture is turned back into scene values by inverting sRGB and the game's GT curve (its exact parameters
 from the URP patch), then pushed through models of both paths (ACES by Hill's RRT + ODT fit):
 - The model of URP's path without bloom reproduces the real round-1 H3VR picture within 2.6/255 (day): bloom is not
@@ -1724,7 +1725,225 @@ percentile at most 6/255 above H3VR2's and its saturation at least 0.7 x H3VR2's
   terms over a brighter background, 87 vs 69/255; can 4's 12.5 x). No compensation of the mist material: it would make
   the mist brighter than H3VR's pipeline shows it.
 
+### Grading versus the user's H3VR screenshots (after round 5)
+The user compared three desktop-mirror screenshots of the day level (2560 x 1440): H3VR with its "HDR Color
+Correction" on (A), the same with it off (B), and ours, 3.1.0 with Post Processing H3VR (C). The viewpoints differ a
+little, so regions were matched by content. Each cell: mean sRGB R G B / hue (degrees) / saturation (HSV) / luma
+(Rec.709), 0-255.
+
+| Region | H3VR (on) | H3VR (off) | ours 3.1.0 | ours predicted after the fix |
+| --- | --- | --- | --- | --- |
+| grass sun | 117 121 59 / 64 / 0.51 / 116 | 104 116 67 / 75 / 0.43 / 110 | 116 119 80 / 66 / 0.33 / 116 | 110 112 73 / 63 / 0.35 / 109 |
+| grass shade | 61 68 33 / 72 / 0.52 / 64 | 101 109 69 / 73 / 0.37 / 105 | 82 92 57 / 77 / 0.38 / 87 | 54 62 36 / 78 / 0.42 / 58 |
+| gravel sun | 135 126 104 / 43 / 0.22 / 126 | 120 120 102 / 63 / 0.15 / 119 | 145 138 119 / 43 / 0.18 / 138 | 140 130 110 / 41 / 0.21 / 131 |
+| gravel shade | 110 105 72 / 51 / 0.35 / 104 | 96 103 75 / 75 / 0.28 / 100 | 86 91 82 / 90 / 0.10 / 89 | 57 60 54 / 91 / 0.11 / 59 |
+| pot sun | 175 109 57 / 26 / 0.67 / 119 | 240 142 86 / 22 / 0.64 / 159 | 214 150 93 / 29 / 0.57 / 160 | 210 143 85 / 28 / 0.59 / 153 |
+| trunk | 72 70 63 / 48 / 0.11 / 70 | 49 54 51 / 149 / 0.08 / 52 | 76 78 73 / 76 / 0.06 / 77 | 72 72 66 / 58 / 0.09 / 72 |
+| conifer | 86 105 68 / 91 / 0.36 / 98 | 72 98 70 / 116 / 0.29 / 90 | 109 129 92 / 92 / 0.29 / 122 | 104 122 84 / 89 / 0.31 / 115 |
+| red target | 185 39 20 / 7 / 0.89 / 68 | 158 25 22 / 1 / 0.86 / 53 | 172 27 14 / 5 / 0.92 / 57 | 166 23 13 / 4 / 0.92 / 53 |
+| frame beam | 93 80 59 / 37 / 0.36 / 82 | 77 72 60 / 42 / 0.22 / 72 | 101 91 71 / 39 / 0.30 / 91 | 97 84 64 / 38 / 0.34 / 86 |
+| boulder | 151 141 110 / 46 / 0.27 / 141 | 111 109 91 / 55 / 0.18 / 108 | 131 123 103 / 43 / 0.21 / 123 | 125 116 95 / 41 / 0.25 / 116 |
+| sky | (not in view) | 139 183 222 / 208 / 0.38 / 177 | 165 180 180 / 180 / 0.08 / 177 | - |
+
+Region notes: the pots are different pots in each picture (lit at different angles), and H3VR's gravel-shade crop is
+partly sunlit, so those two rows compare poorly; the like-for-like measurement is the shadow edge below.
+
+**What H3VR's "HDR Color Correction" switches.** H3VR's `FVRSceneSettings.UpdateGlobalPostVolumes` enables or disables
+only `Vol_CC` (the ColorGrading volume) from `PerformanceOptions.IsPostEnabled_CC`; bloom and AO have their own flags.
+So "off" is PPv2 with no grading at all (no exposure, no tonemapper), and "on" is the whole grade.
+
+**The grade, checked on H3VR's own scene.** The two H3VR screenshots differ by a camera rotation, so a homography
+(SIFT, 741 RANSAC inliers) registers "off" onto "on" pixel for pixel, giving 130,749 pairs (excluding the gun, the
+overlay, and clipped pixels). Binned (12 levels per channel, median, 256 bins), the mod's exact grading model with
+H3VR's recorded values (exposure +1 EV, contrast -15 and saturation +3 in ACEScc, temperature +9.5 in ACEScg, then
+URP's default ACES, which is the same code family as PPv2's) reproduces "on" from "off" within 3.9/255 mean absolute
+error (identity: 12.2). It leaves a small cool bias (R -3.4, G +1.6, B +2.4); a free fit lands at exposure +1.01,
+contrast -20, saturation +13, temperature +13.6, tint +4 for 2.4/255. That residual is within what JPEG, recording,
+and registration explain, so H3VR's recorded values stay: the grade is right. The unapplied items in H3VR's profile
+(curves, channel mixer, lift/gamma/gain, hue shift, color filter) are all neutral, so leaving them out changes nothing.
+
+**The gap is lighting: the day ambient was about 1.9 x too strong.** Our picture and H3VR's, both inverted through the
+same grade to scene values, compared at the same canopy shadow on the hill grass below the target pot:
+
+| | Sunlit grass (scene RGB) | Shaded grass | Shade / sun (scene luma) | Display |
+| --- | --- | --- | --- | --- |
+| H3VR | 0.172 0.192 0.057 | 0.018 0.027 0.010 | 0.133 | 0.29 |
+| ours 3.1.0 | 0.189 0.224 0.096 | 0.061 0.066 0.034 | 0.304 | 0.52 |
+| ours predicted | 0.174 0.199 0.082 | (scaled) | 0.181 | 0.36 |
+
+The sun is H3VR's (3.64, 3.50, 3.13 linear, matching), so H3VR's effective ambient on that grass is about half of
+ours. The cause: the mod projects H3VR's trilight gradient into spherical harmonics with an assumed scale (the old
+note "4/N assumes Unity's SH holds irradiance/pi", item 4 of "Unverified"). Unity shades a flat ambient color c as c,
+so a surface facing up must receive the cosine-weighted average of the gradient, (equator + 2 sky) / 3 = (0.287,
+0.429, 0.529); the game logged (0.540, 0.805, 0.992), 1.88 x too much. The two estimates (1.88 from the convention,
+1.9 from the screenshots) agree. H3VR's stored ambient intensity 1.5 is Unity 5's skybox-only multiplier and does not
+apply to a gradient. Fix (`Env.TrilightAsUnity`): the projection keeps its shape and is scaled per channel until
+Unity's own `SphericalHarmonicsL2.Evaluate` returns that cosine-weighted average (expected scale about 0.53; logged),
+so no SH convention is assumed. The night uses H3VR's stored ambient probe and is unchanged. This also makes the shadow
+resolve's ambient estimate correct, since it is fitted to the same probe.
+
+**Remaining difference, not grading:** our sunlit grass is less yellow (B 73 predicted vs 59). That is the ground
+material (H3VR's vertex-blended Alloy layers rebuilt as overlays), so it is left as it is rather than tuned.
+
+**Fallback (no bundle)** is unaffected: the ambient fix is in the lighting and applies with either grading path, and
+in H3VR2 mode too (it is H3VR's lighting, not post-processing).
+
+**Self-test additions:** "the ambient is H3VR's gradient as Unity shades it" (up, down, side, and a slope within 4 %);
+"sun shadow as dark as in H3VR" per shadow pair under Post Processing H3VR (shadow over sunlit ground, normalized by
+the shadows-off picture, under 0.40; H3VR's screenshot 0.29, ours before 0.44 in round 4).
+
+## Revision 3.2 (plugin 3.2.0; extractor 2.8.0 and cache format 7 unchanged: no re-extract)
+Four separate changes; the grading one is described above ("Grading versus the user's H3VR screenshots").
+
+### Grips built in; the grips file removed
+The dev-only `Friendly45Range.grips.json` (written on the first level load, read again once a second) is gone: the
+plugin neither writes, reads, nor watches it, and the README's adjusting section is removed. The grips are now
+constants in `F45Grips.Recipes` (`Position`, `Euler`, `Axis`), taken from the user's file as tuned in the headset.
+Compared entry by entry with what the code computes (the geometry rule `Defaults`, logged by the self-test as
+"computed"), every value is the same: the user's file holds the computed defaults with all nudges (`move`, `turn`) at
+0, with equivalent angles written differently (210 = -150, 270 = -90, 240 = -120). So no prop's grip changes; the
+values are baked so that a change of the rule or of a borrowed item can no longer move them. `tools\install.py` no
+longer mentions the file; a file left by an older version is not touched and not read. Self-test: "the grips are the
+built-in values (the user's tuned grips)" (each prop's first grab point equals the built-in position within 0.5 mm and
+rotation within 0.5 degrees, and the count of grab points), "no grips file is created or changed in the plugin
+folder". The three file checks (editing changes the next grab, an entry switched off, back on the player's file) are
+gone; the old distance-grab check now runs on a free-hold prop.
+
+### The 10-inch plate held from either face
+The plate has its 8 rim grips on each face (16). Each back grip is the front grip turned 180 degrees about the rim
+radius in the disc's mid-plane: its position is the exact mirror through that plane, and it holds the same hand the
+same way from the other side (a literal mirror image of a right hand would be a left hand; per hand, the borrowed pose
+asset provides the left and right poses as before, so the thumb sits on the corresponding face for either hand). The
+choice is the game's own: `InteractionHand.GetBestGrabPoint` scores each grab point by its distance from the hand's
+hover point, multiplied by up to 1.25 by the angle between the hand's palm and the grab point's hold pose when
+`GrabPoint.rotationWeighting` is on (set on all 16), so at one rim position the face the palm is on wins. A distance
+(laser) grab keeps today's choice: the back-face grips are switched off for the duration of `InteractionHand.DistanceGrab`
+(Harmony prefix and postfix). H3VR's own plate has no authored grab points: H3VR holds it wherever the hand touches it,
+so either face worked there. Self-test: for each of the 16 grips and each hand, the plate is put so that grip's hold
+pose is at the palm and the game's own grab chooses (pass: that grip every time, the other face never, held where the
+grip says); a distance grab picks a front-face grip and the back ones are on again afterward.
+
+### The pots palmed on their outer wall
+Each pot gets 8 wall grips around its axis besides its 8 rim grips. Pose survey (the game's items with a wide, open,
+round hold, from `notes\analysis\h2_grabpoints.txt`): the bowls (`LootItem_Bowl_Small`, `LootItem_Bowl_Large`, held
+from the side) are the only open curved-hand poses of a comparable radius; the thermos and the glass are 70 mm
+cylinders (fingers would go deep into a pot), the mugs are handle grips, the plates edge grips. So the small pot borrows
+the small bowl's `_Grab` and the large pot the large bowl's. Placement (`F45Grips.SideGrip`): the bowl's grip is put on
+the pot with the same relation to the pot's wall as the right palm has to the bowl's side: the palm's outward
+direction from the bowl's axis becomes the wall's outward normal, tilted with the pot's taper (measured from the mesh
+at 30, 50, and 70 % of the height), the bowl's up becomes up along the wall, at mid-height, with the palm's clearance
+from the bowl's widest radius (clamped to 5-30 mm). The rim grips stay as they are; the game's choice (distance from the
+hand, rotation-weighted) takes the rim grip when the hand is at the rim and the wall grip at the wall; the rim grips
+sit 5 mm below the rim's top and the wall grips at mid-height, so a hand at the rim is nearer the rim grip. A
+distance grab keeps the rim grips (the wall grips are switched off during it, as the plate's back face). Breaking is
+not touched (the grips only change how the pot is held). Not known before a run: whether the bowl poses' palms are on
+the bowls' sides (the log line "side grip ... on the item: palm N mm from its axis" says), and how far the posed
+fingers go into the wall. Self-test, per pot size and hand: the rim grip chosen at the rim and the wall grip at the
+wall, held where the grip says; the deepest hand bone (bones of the hand's skinned meshes as 9 mm spheres) inside the
+pot's outer cone, in millimeters; pictures `grip_<pot>_palm_<hand>_a/b`; and a palmed pot dropped from 3 m breaks.
+If the penetration is large or the pose looks wrong, the next step is an outward offset per pot from the measured
+depth, or a pose built from finger curls, which the game's hand system does not offer ready-made (poses are authored
+assets per grab point).
+
 **Day check 43** ("can mist visible from 7 m", 147.7 -> 149.1 against 8/255) failed in round 1's day run only. It
 measures the game's mist particles against the background, and round 1 measured it under the washed-out H3VR grading
 (now the default). To watch in round 2; if it still fails under exact grading, it is the brighter ACES picture, not a
 mist fault.
+
+## Revision 3.3 (plugin 3.3.0; extractor 2.8.0 and cache format 7 unchanged: no re-extract; shader bundle unchanged)
+
+### Spooky 45 as dark as H3VR's
+The user found the night much too bright. Three values the mod had added on top of H3VR's data made it so, all tuned
+by eye against H3VR's thumbnail under H3VR2's tone curve: the night ambient at 3 times H3VR's, a 0.6 moon H3VR does not
+have, and a night exposure 0.43 EV lower to keep that tuning under H3VR's grading. From the night scene (level39): its
+ambient is Skybox mode, intensity 0.4, and the stored probe (DC about 0.0041 / 0.0041 / 0.0047, equal to the scene's
+indirect specular color) already holds that 0.4, in Unity's own SH form; so x1 is what Unity 5.6 shaded with, and no
+conversion is needed (unlike the day's trilight, `Env.TrilightAsUnity`). The scene has no lightmaps, baked and realtime
+GI are off, its light probes can only hold the ambient, fog is off, the sky is StarLitSky1 at exposure 0.6 and tint
+0.5, and the post-processing volumes are the day's (ACES, +1 EV, contrast -15, saturation +3, temperature 9.5). Its one
+light is the spot over the item kiosk (below). Changes:
+- Ambient x1 of the stored probe; moon off; the night uses the day's exposure (`F45PostFx.NightExposureOffset` gone,
+  and the self-test's night tone table with it).
+- Configuration: new keys, so an old config's 3 and 0.6 cannot keep the level bright: `Lighting.NightAmbient`
+  (default 1 = H3VR) and `Lighting.NightMoon` (default 0 = none). The old `NightAmbientIntensity` and
+  `NightMoonIntensity` are not read; when the file still holds other values than their old defaults, one log line per
+  game start names them and the new keys.
+- Predicted levels (H3VR grading, ambient x1, no moon; ground albedo about 0.057 from the day): unlit ground 0-1/255;
+  the lamp's pool (its height 2.14 m, aimed 22 degrees down, URP's cone with inner angle 57) brightest about 1.75 m in
+  front of the lamp at about 11/255, 4-11 from 1.25 to 2.5 m in front, under 1 directly below it and beyond 3.5 m
+  (bluish); the tree line 0-1; the sky mostly 0-2 with the stars. (Research gave 12-16 under the lamp, from distance
+  alone; the cone's falloff lowers the near part.) H3VR's own night thumbnail agrees in the large: mean 5.7/255, 74 % of its pixels at or
+  below 2/255, the lamp's pool the only lit area (a 1920 x 1020 JPEG from another viewpoint, with props on the bench:
+  a check of the darkness and of a lit pool, not of exact pool values).
+
+### The lamp (the Vendo's light)
+H3VR's spawner panel (`ItemSpawnerPanelV2`, at (-1.38, 0.83, -1.10)) has no light, renderer, or emissive material: it
+is a world-space UI canvas, drawn unlit at full brightness (so it reads as glowing at night and blooms under +1 EV),
+the same by day and night, whatever page is open. The night's light is the spot "AlloySphereLight" above and behind it
+at (-2.19, 2.16, -1.11), aimed +X and 22 degrees down over the bench: Realtime, color (1.006, 1.104, 1.2), intensity 1,
+range 5.53, angle 95, soft shadows at High, a cookie; the day scene has no such light. The mod builds it in the night
+level only (from the cache's night lights), just in front of the Vendo's face (moved forward out of the deeper Vendo
+since 1.1; height, aim, range, and color kept), as URP's own spot with H3VR's values; render mode Auto (3.2: forced
+pixel). URP's falloff is the inverse square with the lightmapper's range window; H3VR's Alloy shaders use a windowed
+1/(d^2+1); at 2-4.5 m, where the lamp lights the ground, the two are within about 20 %, so the intensity stays H3VR's.
+URP's light cookies are off in the game's settings: the pool gets URP's smooth cone (inner angle 0.6 x 95). Shadows:
+H3VR's lamp casts soft shadows; the mod's shadow pass draws the sun's cascades only, and a spot shadow would need a
+perspective map and its own resolve, so the lamp casts none for now. It is part of the level and goes with it.
+
+URP's spot does light the level. Run 1.3 had called it dead (pool 0.0057 lit, 0.0054 unlit) and 3.2's check said the
+same, but both compared whole-picture means, in which the pool's few percent of the pixels vanished under the bright x3
+ambient and the moon. The difference of 3.2.0's own night pictures `light_pool` and `light_pool_off` (taken before that
+run's pause) is a clear spot pool on the ground and the folding table, about 9/255 brighter in its middle under 3.2's
+night settings, up to tens of levels on the table's top; nothing else changes. The files agree: every one of Footlong
+Standard's 880 forward variants carries `_CLUSTER_LIGHT_LOOP` (the game's Forward+ renderer; the variant list read from
+the converted bundle, `notes\analysis\h2_fs_variants.txt`), the non-lightmapped, fog-less ones included, and the
+pipeline asset allows per-pixel additional lights. So the moon never had a reason (it was added for a light thought
+dead), and route (a), URP's own light, is what the night uses. The night self-test still records the diagnosis the plan
+asked for (stage "night lighting and the Vendo lamp", `AutotestNight.cs`), read per point now: the picture camera's own cull
+(is the lamp a visible light), URP's state right after that camera drew (the cluster and additional-light keywords,
+`_FPParams0` with the local light count, the first entries of the additional-light arrays, the renderer's rendering
+mode), the pipeline asset's light settings, the lamp's light data, and test cubes in the pool with the level's material,
+a game item's material (LootItem_Plate_Small's, and the item itself), and URP's Lit. If nothing lights, the pool is
+photographed again with one change at a time (render mode, a point light, 20 x the intensity, the object on layer 3,
+a 1000 m far clip). The fallback through the resolve pass (multiply by 1 + lamp / ambient, which would over-brighten
+emissive surfaces near the lamp and need a bundle rebuild) is not needed and not built.
+
+Self-test (night): the ambient as Unity shades it (the ambient probe and the light probes at the spawn) within 3 % of
+H3VR's probe x1; the lamp with H3VR's values; the ground in front of the Vendo with and without it (at least 3 times
+the unlit level); the pool against a prediction per read point (URP's light formula at that point, H3VR's ambient,
+the point's albedo calibrated from a picture with a known flat ambient, H3VR's grading table), within 6/255; unlit
+ground 5-9 m from the spawn beyond the lamp's range at most 3/255. By day: no lamp. In the Hub: no Friendly 45 light.
+
+### Pots: the side grip moved to the rim, the taper measured, the checks made reliable
+The bowl's pose, read from its HandPoseAsset bones (`LootItem_BowlSmall_Grab`, the same hand for the large bowl): the
+hand comes from outside, the four fingers lie along the outer wall below the rim (tips 20-60 mm outside it on the bowl
+itself), and the thumb reaches over the rim to the inside; the point the game holds by (`GetPalmHoldPose`) is the
+grip's center, 22 mm inside the rim's outer edge and 55 mm below its top, so on the bowl it lies inside the wall. It is
+not a hand under the bowl, and not a palm flat on a wall. 3.2 put that point 5 mm outside the pot's wall at mid-height,
+with the bowl's outward direction as the wall's normal: the thumb touched the wall and the fingers stood 4-8 cm off it.
+No H3VR2 item has a flat-palm pose (surveyed: the bowls, the box-edge grips of the air purifier, fryer, and waste bin,
+the tablet, the white-noise machine, the glasses, mugs, plates, and thermos). Both the bowls and the pots have a
+vertical rim band (23 mm and 50 mm tall), so the side grip now keeps the bowl hold's exact relation to the rim's outer
+top edge: the bowl's edge to the pot's edge, its up to the pot's axis, its outward direction to the pot's. Offline with
+the pose bones and the pot profile: no bone center inside the pot's shell (the large pot's middle-finger joint 1 mm),
+the thumb tip inside the pot's opening 14-19 mm from its inner wall, the fingertips 20-60 mm off the outer wall as on
+the bowl. The plugin logs the same check at load ("deepest bone center ... inside the pot's shell").
+- Taper: 3.2 read the largest radius in thin bands at 30, 50, and 70 % of the height; the pot mesh (204 vertices) has
+  rings only at the base (-150 mm), the inside floor (-130), the rim band's foot (100), and the rim (150), so the bands
+  were empty, each fell back to the overall radius, and the taper read 0. Now the profile is the rings' upper convex
+  hull (outer) and the rings inside it (inner, floor): the outer wall runs from 107 to 149 mm radius over 250 mm, 9.6
+  degrees.
+- Checks: 3.2 reused one pot, which broke in its first grab (the desktop rig's hold target is far off: the pot hit the
+  ground at 60 m/s), and every later grab found nothing. Now each grab takes the next intact pot of the kind in turn,
+  each put back where it lay, and the pot (any breakable being grabbed by the test, pigeons too) takes no collision
+  damage while it is moved (`F45Shatter.TestProtected`, test only). All 16 grips of each pot are chosen with each hand,
+  as for the plate (pass: that grip every time; held-where-the-grip-says is reported, as the desktop hand reads far
+  off); the pictures `grip_<pot>_palm_<hand>_a/b` are taken for side grip 0 whatever was chosen; the deepest drawn hand
+  bone in the pot's shell is reported. The 3 m drop check is replaced: H3VR's collision rule gives an undamaged pot about
+  640 of its 1000 at the 7 m/s it reaches, so a fresh pot survives that fall (as in H3VR); a pot held by its side grip
+  is shot instead, and must break and leave the hand.
+
+### Day check 37 (the clay-thrower pad)
+Its pictures now also have the sun shadows off, like the boundary pictures before them: the check is about the pad's
+material and light (2.4's dark top), and with 3.2's shadows the thrower's and the trees' shadows fell on its read
+points. At night (H3VR's ambient only) the top passes when within 3/255 of the ground beside it.

@@ -109,7 +109,7 @@ namespace Friendly45Range
         /// <summary>FistVR.UberShatterable.OnCollisionEnter</summary>
         public void Collided(Collision col)
         {
-            if (Shattered) return;
+            if (Shattered || TestProtected) return;
             float v = Mathf.Clamp(col.relativeVelocity.magnitude, 0f, 10f);
             float m = 5f;
             if (col.rigidbody != null) m = Mathf.Clamp(col.rigidbody.mass, 0.1f, 10f);
@@ -128,6 +128,9 @@ namespace Friendly45Range
         }
 
         internal string LastCollision;
+        /// <summary>self-test only (3.3): collisions do no damage while the test moves the prop into a hand and back (the
+        /// desktop rig's hold target can be far off, and 3.2's run broke the pot on the ground at 60 m/s)</summary>
+        internal bool TestProtected;
 
         /// <summary>FistVR.UberShatterable.Shatter</summary>
         public void Shatter(Vector3 point, Vector3 dir, float intensity)

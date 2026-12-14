@@ -16,9 +16,8 @@
 //     an exposure e into e^k, so URP's exposure is k x 1 EV = 0.85 EV, which makes the result equal to H3VR's order.
 //   fitted (no bundle): URP's own grading with values fitted offline to H3VR's order: contrast -2.5, saturation 0,
 //     exposure 0.85 EV, temperature +9.5 (3/255 mean error instead of 21/255 with H3VR's values taken literally).
-// The night level's ambient (x3) and moon were tuned to H3VR's night pictures through H3VR2's tone curve; H3VR's tone
-// curve shows the same scene values about 1.35 x brighter in the darks, so at night the exposure is lowered by 0.43 EV
-// to keep that tuning. The day uses H3VR's own sun and ambient, so it is left as it is.
+// Day and night use the same values, as H3VR's two scenes have the same volumes (3.3: the night's -0.43 EV is gone with
+// the taste-tuned night ambient and moon it compensated).
 // One global Volume on the camera's volume layer, priority 9: above the default profile, below the game's pause-menu
 // desaturation (10) and its fade (100), so both still work in the level. It lives in the level's scene and is
 // destroyed on leaving, with its profile and the grading pass.
@@ -41,7 +40,8 @@ namespace Friendly45Range
         internal const float H3BloomIntensity = 1f, H3BloomThreshold = 1f, H3BloomSoftKnee = 0.5f, H3BloomDiffusion = 7f;
         // fitted URP values for the fallback (offline fit over the day and night pictures, DESIGN.md 3.1)
         internal const float FitContrast = -2.5f, FitSaturation = 0f, FitExposure = 0.85f;
-        internal const float NightExposureOffset = -0.43f;   // log2(0.74): H3VR's tone curve vs H3VR2's in the darks
+        // 3.3: the night uses the day's exposure, as H3VR's night scene has the same volumes (3.2's -0.43 EV at night only
+        // re-tuned the taste-tuned x3 ambient and the moon, both gone)
 
         static GameObject go;
         static VolumeProfile profile;
@@ -81,7 +81,6 @@ namespace Friendly45Range
         static void Create(LevelBuilder b, bool exact)
         {
             Exact = exact;
-            bool night = b.Variant == "night";
             var head = b.HeadCamera;
             int layer = 30;
             if (head != null && head.TryGetComponent<UniversalAdditionalCameraData>(out var hd) && hd.volumeLayerMask.value != 0)
@@ -93,7 +92,7 @@ namespace Friendly45Range
             BloomLevels = Mathf.Clamp(Mathf.FloorToInt(Mathf.Log(Mathf.Max(w, h) * 0.5f, 2f) + Mathf.Min(H3BloomDiffusion, 10f) - 10f), 1, 16);
 
             float k = 1f + H3Contrast / 100f;
-            Exposure = (exact ? k * H3PostExposure : FitExposure) + (night ? NightExposureOffset : 0f);
+            Exposure = exact ? k * H3PostExposure : FitExposure;
             profile = ScriptableObject.CreateInstance<VolumeProfile>();
             profile.name = "F45 H3VR post-processing";
             profile.hideFlags = HideFlags.DontSave;
