@@ -150,3 +150,8 @@ The standees and the clay thrower have no single sensible grip. They are held wh
 
 Building, packaging, tests, and the self-test are in [docs/DEVELOPING.md](docs/DEVELOPING.md). The design notes are
 in [notes/DESIGN.md](notes/DESIGN.md).
+
+## License
+
+F45-Redux's own code is under the [MIT license](LICENSE). The levels and everything in them are made by RUST LTD. They are
+not part of this repository or its downloads. The mod converts them from your own H3VR install.
