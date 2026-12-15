@@ -11,14 +11,18 @@ before the first real run.
 | `shaders_project\` | 3.1: a minimal Unity 6000.3.3f1 project (plain files) that builds the mod's own shader bundle in batch mode; see Revision 3.1 |
 | `tools\extract_friendly45.py` | the extractor (CLI); library in `tools\f45x\` |
 | `tools\build.py` | compiles the plugin with RETUBED's bundled Roslyn against a game's Managed folder and BepInEx |
-| `tools\install.py` | copies plugin, shader bundle (when built), and tools into `<RETUBED>\recompdata\mods\BepInEx\plugins\Friendly45Range` and runs the extractor |
+| `tools\install.py` | developers: copies a build into `<RETUBED>\recompdata\mods\BepInEx\plugins\Friendly45Range`, moves a 3.x cache (4.0) |
+| `tools\package.py` | 4.0: the players' zip, `dist\TimBuckrue-Friendly_45_Range-<version>.zip`, from the release build |
+| `src\FirstRun.cs`, `src\CacheStore.cs`, `src\Converter.cs`, `src\ProgressRelay.cs` | 4.0: the first start (see Revision 4.0) |
+| `tools\tests\` | 4.0: tests without the game (finding H3VR, cache states, the first start outside Unity, the zip) |
 | `build\Friendly45Range.dll` | the compiled plugin; `build\friendly45_shaders.bundle` and its report once the lead has built it |
 | `test\CacheTest.cs`, `test\run_cache_test.py` | the plugin's cache-reading code run over a real cache on .NET, outside Unity |
 | `cache\` | extracted H3VR content (this PC only; never distribute); `cache\previews\` offline images |
 | `notes\analysis\` | the scripts and dumps used to establish the facts below (dev only; contain H3VR/H3VR2 object names) |
 
-Distributable: `Friendly45Range.dll`, `friendly45_shaders.bundle` (3.1: the mod's own compiled shaders, no H3VR or
-Unity shader source), `tools\` (minus nothing; it holds no content), `README.md`. The only authored
+Distributable (4.0: the zip `tools\package.py` makes): the release build of `Friendly45Range.dll`,
+`friendly45_shaders.bundle` (3.1: the mod's own compiled shaders, no H3VR or Unity shader source),
+`tools\extract_friendly45.py` and `tools\f45x\*.py` (no content), `README.md`, and a `manifest.json`. The only authored
 "recipe" data shipped is in code: the PMat -> SurfaceMaterialDef table and name-based surface guesses
 (`tools\f45x\extract.py`), the Footlong Standard keyword sets and render-state floats (`src\Materials.cs`), the list of
 Indoor Range objects to switch off (`src\LevelBuilder.cs`), and the build hashes (`tools\f45x\source.py`). Every
@@ -2479,3 +2483,82 @@ of its pixels above 0), so neither showed a difference. The night is lit only ne
   night.
 - That check's third criterion (dark pictures) now counts only visible changes: at least 2/255 and at least 5 % of the
   pixel's level, on 0.5 % of the lit pixels.
+
+## Revision 4.0 (plugin 4.0.0, extractor 2.10.0, cache format 7 unchanged, a 3.8 cache is kept)
+
+Packaged for players: one zip for RETUBED's Mods page, and the plugin makes its own cache. Nothing about the levels'
+look or behavior changed. Players' text is in `README.md`, developers' in `docs\DEVELOPING.md`.
+
+### Where the cache lives
+
+- `BepInEx\cache\Friendly45Range` (BepInEx's `Paths.CachePath`, the folder BepInEx means for data a plugin can make
+  again), or `General.CachePath` when set. Not in the plugin's folder: the Mods page replaces that folder on an update,
+  deletes it on uninstall, and moves it into `BepInEx\disabled` when the mod is turned off. RETUBED itself only
+  replaces `BepInEx\core` and the Doorstop files (`recomp\release\mods.py`, `unpack`).
+- A 3.x cache in `<plugin folder>\cache` or `plugins\Friendly45Range\cache` is moved there at start (one log line).
+  The Mods page deletes a hand-installed folder before the new DLL runs, so that move only happens for a copy updated
+  by hand: `install.py --move-cache` moves it beforehand.
+- `General.CachePath` pointing at a folder with other files in it is never replaced or deleted (`CacheStore.IsOurs`).
+
+### The first start (`src\FirstRun.cs`)
+
+- `Awake` checks the cache as before (`CacheStore.Check`: manifest complete, format 7, extractor 2.9.0 or later, every
+  listed file there with its size). Good: the levels come on at once, as in 3.8.
+- Otherwise a coroutine takes `<cache>.lock` (a file held open with `FileShare.None`: released by the system when the
+  game ends, so no stale lock), deletes leftovers (`<cache>.new-*`, `<cache>.old`), and starts
+  `<RETUBED>\app\python\python.exe -E -s -B -u -X utf8 tools\extract_friendly45.py --out <cache>.new-<pid> --progress
+  --no-previews --no-lock --parent-pid <game>` at below-normal priority. `-E -s` keep the player's own Python setup
+  (PYTHON* variables, user site-packages) out. The game is `<RETUBED>\recompdata\game\RETUBED.exe`
+  (`Paths.GameRootPath`), so Python is two folders up in `app\python`.
+- Its output is read on two threads. Lines starting `@@F45 ` are for the player: `say`, `warn`, `stage <from> <to>
+  <seconds> <name>`, `fail <reason>`, `done <seconds>`. `ProgressRelay` turns stages into a progress line at most every
+  2 s, at least every 10 s, the percent interpolated over the stage's usual length and capped short of its end. Other
+  lines go only to the extractor's own `extract_log.txt`.
+- Success: `CacheStore.Commit` renames the old cache to `.old`, the new folder to the cache, deletes `.old`. The cache
+  is read on a worker thread (no Unity calls in `LoadCache`), then `Plugin.Activate` patches and registers on the main
+  thread.
+- Failure (no Python, no extractor, H3VR not found, an error, too little disk space): one `LogError` line that says what
+  to do, the extractor's log kept as `<cache>.extract_log.txt`, nothing patched. Exit codes are listed in the
+  extractor's docstring.
+- A second game finds the lock taken, says so once, waits, then loads the finished cache. The extractor watches the
+  game's process (`--parent-pid`, `WaitForSingleObject`) and ends itself with it. The plugin also kills it on quit.
+
+### Registering after start-up
+
+`ContentLoadManager.InitializationComplete` runs a handler at once when the content system is already up, so
+`Registration.Hook` from `Activate` registers the two `SceneDef`s in the same session. `SandboxPanel.Awake` builds its
+grid only once, so `Registration.AddToOpenPanels` adds the two grid items to a panel that is already there, the way
+its `Awake` does (its own prefab and container, then `SetScene`), skipping levels already listed. A panel built later
+lists them by itself. When that fails, the log says the levels appear the next time the Hub loads. Unverified in the
+game so far.
+
+### Finding H3VR (`tools\f45x\source.py`, `find_install`)
+
+`General.H3VRPath` (`--h3vr`), then Steam: `SteamPath` (HKCU), `InstallPath` (HKLM, WOW6432Node, then the plain key),
+each library in `steamapps\libraryfolders.vdf` (both formats, read by a small KeyValues parser, the library listing
+app 450540 first), `appmanifest_450540.acf`'s `installdir` in each library, then `common\H3VR`, and
+`C:\Program Files (x86)\Steam` as the last guess. A folder counts with `h3vr_Data\globalgamemanagers` and
+`sharedassets0.assets`. `identify` then needs
+both scenes in the build's scene list and their level files. A wrong `H3VRPath` is logged and Steam is searched anyway.
+Each step is a `say` line. `-f45-no-steam` on the game's command line skips Steam (for testing "not found").
+
+### The release build and the zip
+
+- `build.py --release` defines `RELEASE` and leaves out `src\Autotest*.cs` (305 KB instead of 622 KB). The two calls
+  into the self-test (`Plugin.Activate`, `Patches.AfterGridSetScene`) are under `#if !RELEASE`. Fields only the
+  self-test sets carry a `CS0649` pragma.
+- `src\AssemblyInfo.cs`: description and author (`TimBuckrue`) for the Mods page. `modman.read_dll` on the built DLL:
+  `first_game` false (no type reference into `FistVR`, whose name appears only in comments).
+- `package.py`: `manifest.json` (name `Friendly_45_Range`, version, and description, with no website while the
+  repository is private), the DLL, the bundle, the README, the extractor. Fixed entry order, dates, and permissions, so the same files
+  give the same zip. It refuses a DLL older than any `src\*.cs`, without the version, or with `Autotest` in it.
+
+### Verified offline
+
+- `tools\tests`: finding H3VR on made-up PCs (17 cases), cache states and the lock, quoting, and the relay in .NET
+  (34 checks), the extractor on RETUBED 0.2.13's Python (imports, not found, wrong folder, lock, stopping with its
+  parent), the zip installed with `modman.install` (name, version, author, no problems, replaces a hand-installed
+  copy).
+- A full first start outside the game (`ConvertTest.cs`, the plugin's own classes) on RETUBED 0.2.13's Python over a
+  migrated old cache: 1 min 21 s on the RTX 5090 desktop, 39 progress lines, 821 MB, no leftovers. The next start
+  takes the cache at once.

@@ -2,7 +2,10 @@
 game's managed assemblies and BepInEx - the same way RETUBED builds its own test plugin (recomp/player/build_modtest.py).
 
     python build.py --game <RETUBED game folder, or its RETUBED_Data\\Managed> --bepinex <BepInEx folder>
-                    --roslyn <folder with csc.dll> --dotnet <dotnet.exe> [--out <dir>]
+                    --roslyn <folder with csc.dll> --dotnet <dotnet.exe> [--release] [--out <dir>]
+
+The developer build goes to build\\Friendly45Range.dll. --release makes the players' build in build\\release: it defines
+RELEASE and leaves out the self-test and benchmark (src\\Autotest*.cs). tools\\package.py zips the release build.
 
 In a RETUBED release: --game <release>\\recompdata\\game, --bepinex <release>\\recompdata\\mods\\BepInEx,
 --roslyn <release>\\app\\tools\\roslyn, --dotnet <release>\\app\\dotnet\\dotnet.exe.
@@ -72,17 +75,24 @@ def main(argv=None):
     ap.add_argument("--bepinex", required=True)
     ap.add_argument("--roslyn", required=True)
     ap.add_argument("--dotnet", default="dotnet")
-    ap.add_argument("--out", default=os.path.normpath(os.path.join(HERE, "..", "build")))
+    ap.add_argument("--out", help="default: build, or build\\release with --release")
+    ap.add_argument("--release", action="store_true",
+                    help="the players' build: defines RELEASE and leaves out the self-test and benchmark (src\\Autotest*.cs)")
     a = ap.parse_args(argv)
+    if not a.out:
+        a.out = os.path.normpath(os.path.join(HERE, "..", "build", "release" if a.release else ""))
     managed, core = managed_dir(a.game), core_dir(a.bepinex)
     refs = [f for f in sorted(glob.glob(os.path.join(managed, "*.dll"))) if is_managed(f)]
     refs += [os.path.join(core, "BepInEx.dll"), os.path.join(core, "0Harmony.dll")]
     sources = sorted(glob.glob(os.path.join(SRC, "*.cs")))
+    if a.release:
+        sources = [s for s in sources if not os.path.basename(s).startswith("Autotest")]
     os.makedirs(a.out, exist_ok=True)
     out = os.path.join(os.path.abspath(a.out), NAME + ".dll")
     rsp = os.path.join(a.out, NAME + ".rsp")
     lines = ["-nologo", "-nostdlib+", "-noconfig", "-target:library", "-optimize+", "-deterministic", "-langversion:9.0",
-             "-nowarn:CS1701,CS1702", "-warn:4", f'-out:"{out}"'] + [f'-r:"{r}"' for r in refs] + [f'"{s}"' for s in sources]
+             "-nowarn:CS1701,CS1702", "-warn:4", f'-out:"{out}"'] + (["-define:RELEASE"] if a.release else []) + \
+        [f'-r:"{r}"' for r in refs] + [f'"{s}"' for s in sources]
     with open(rsp, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     csc = find_csc(a.roslyn)

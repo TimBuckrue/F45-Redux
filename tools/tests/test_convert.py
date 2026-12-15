@@ -1,0 +1,80 @@
+"""The first start outside the game (ConvertTest.cs): the plugin's own cache, process, and relay code runs the bundled
+extractor on RETUBED's Python into a made-up BepInEx folder and prints what the log would get. Needs F45_RETUBED (and
+F45_PYTHON for another release's Python). The full conversion (about 80 s, about 860 MB in a temporary folder) runs
+only with F45_FULL=1 and H3VR installed."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _env  # noqa: E402
+
+SCRIPT = os.path.join(_env.ROOT, "tools", "extract_friendly45.py")
+SOURCES = ("CacheStore.cs", "Converter.cs", "ProgressRelay.cs", "CacheModel.cs")
+
+
+@unittest.skipUnless(_env.retubed() and _env.python(), "set F45_RETUBED (see _env.py)")
+class ConvertTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="f45_convert_")
+        cls.dotnet, cls.dll, cls.env = _env.compile_cs(os.path.join(_env.HERE, "ConvertTest.cs"), SOURCES,
+                                                       os.path.join(cls.tmp, "bin"))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, True)
+
+    def bepinex(self, name):
+        b = os.path.join(self.tmp, name, "BepInEx")
+        os.makedirs(os.path.join(b, "core"))
+        os.makedirs(os.path.join(b, "plugins"))
+        return b
+
+    def run_first_start(self, bep, *args, timeout=60):
+        r = subprocess.run([self.dotnet, self.dll, _env.python(), SCRIPT, bep] + list(args), capture_output=True,
+                           encoding="utf-8", errors="replace", env=self.env, timeout=timeout)
+        print("\n" + r.stdout)
+        return r
+
+    def test_h3vr_not_found(self):
+        bep = self.bepinex("notfound")
+        r = self.run_first_start(bep, "--no-steam", "--expect", "2")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Friendly 45 needs H3VR installed from Steam. It was not found.", r.stdout)
+        self.assertEqual(r.stdout.count("[Error"), 1)
+        self.assertFalse(os.path.isdir(os.path.join(bep, "cache", "Friendly45Range")))
+        self.assertEqual([n for n in os.listdir(os.path.join(bep, "cache")) if ".new-" in n], [])
+
+    def test_wrong_folder_in_the_settings(self):
+        bep = self.bepinex("wrong")
+        r = self.run_first_start(bep, "--h3vr", os.path.join(self.tmp, "Not H3VR"), "--no-steam", "--expect", "2")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("is not an H3VR install", r.stdout)
+        self.assertIn("Set its folder in the mod's settings", r.stdout)
+
+    @unittest.skipUnless(os.environ.get("F45_FULL") == "1", "set F45_FULL=1 for the full conversion (about 80 s)")
+    def test_full_first_start_over_an_old_cache(self):
+        bep = self.bepinex("full")
+        old = os.path.join(bep, "plugins", "Friendly45Range", "cache")        # a 3.x cache, made by an older extractor
+        os.makedirs(old)
+        with open(os.path.join(old, "manifest.json"), "w") as f:
+            json.dump({"format": 6, "extractor": "2.7.0", "complete": True, "files": {}}, f)
+        r = self.run_first_start(bep, timeout=900)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Moved the converted levels", r.stdout)
+        self.assertIn("older version of the mod", r.stdout)
+        self.assertIn("Friendly 45 is ready.", r.stdout)
+        self.assertIn("no leftovers", r.stdout)
+        progress = [ln for ln in r.stdout.splitlines() if "Converting the levels:" in ln]
+        self.assertTrue(10 <= len(progress) <= 60, len(progress))
+        r = self.run_first_start(bep)                                          # the next start: instant
+        self.assertIn("the cache is good", r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

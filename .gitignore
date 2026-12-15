@@ -18,3 +18,8 @@ shaders_project/Temp/
 shaders_project/obj/
 shaders_project/UserSettings/
 shaders_project/BundleBuild/
+
+# The players' zip (tools\package.py)
+dist/
+
+*.lock

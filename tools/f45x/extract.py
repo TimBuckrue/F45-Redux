@@ -1029,7 +1029,7 @@ class Extractor:
     def run(self):
         t0 = time.time()
         self.written = {}
-        info = SRC.identify(self.install, self.log)
+        info = SRC.identify(self.install, self.log, self.opts.get("say"), self.opts.get("warn"))
         self.report["source"] = {k: v for k, v in info.items() if k != "files"}
         self.report["source"]["files"] = {k: {"size": v[0], "sha1": v[1]} for k, v in info["files"].items()}
         self.log("loading the scenes (UnityPy)")

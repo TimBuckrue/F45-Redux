@@ -130,7 +130,9 @@ namespace Friendly45Range
         internal string LastCollision;
         /// <summary>self-test only (3.3): collisions do no damage while the test moves the prop into a hand and back (the
         /// desktop rig's hold target can be far off, and 3.2's run broke the pot on the ground at 60 m/s)</summary>
+#pragma warning disable CS0649   // set only by the self-test, which the release build leaves out
         internal bool TestProtected;
+#pragma warning restore CS0649
 
         /// <summary>FistVR.UberShatterable.Shatter</summary>
         public void Shatter(Vector3 point, Vector3 dir, float intensity)

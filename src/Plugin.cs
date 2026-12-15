@@ -9,6 +9,7 @@
 //     bundle, so the game loads that scene (its player rig, managers, and Vendo) and this plugin then replaces its
 //     geometry with Friendly 45.
 //   - Leaving is the pause menu's "Return To Hub" button (PauseMenuSceneOptions, as the game's outdoor sandboxes have).
+//   - 4.0: the cache is in BepInEx\cache\Friendly45Range and the plugin makes it itself on the first start (FirstRun.cs).
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -23,11 +24,12 @@ using UnityEngine.SceneManagement;
 
 namespace Friendly45Range
 {
-    [BepInPlugin(Guid, "Friendly 45 Range", Version)]
+    [BepInPlugin(Guid, Name, Version)]
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "retubed.mods.friendly45range";
-        public const string Version = "3.8.14";
+        public const string Name = "Friendly 45 Range";
+        public const string Version = "4.0.0";
         public const string MinExtractor = "2.9.0";
         public const int CacheFormat = 7;
 
@@ -41,6 +43,7 @@ namespace Friendly45Range
 
         // configuration
         internal static ConfigEntry<string> CfgCachePath;
+        internal static ConfigEntry<string> CfgH3VRPath;
         internal static ConfigEntry<string> CfgLodMode;
         internal static ConfigEntry<float> CfgLodScale;
         internal static ConfigEntry<float> CfgDrawDistance;
@@ -66,8 +69,10 @@ namespace Friendly45Range
         {
             Instance = this;
             Log = Logger;
+            CfgH3VRPath = Config.Bind("General", "H3VRPath", "",
+                "The folder H3VR is installed in, if the mod does not find it through Steam.");
             CfgCachePath = Config.Bind("General", "CachePath", "",
-                "Folder with the extracted cache (manifest.json, scene.json, ...). Empty: the 'cache' folder next to this plugin's DLL.");
+                "The folder for the levels converted from H3VR, if not BepInEx's cache folder.");
             CfgLodMode = Config.Bind("Graphics", "LodMode", "Full",
                 new ConfigDescription("Full: H3VR's level-of-detail groups as they were. Lod0: always the most detailed models (more triangles).",
                     new AcceptableValueList<string>("Full", "Lod0")));
@@ -117,33 +122,51 @@ namespace Friendly45Range
             F45Graphics.Bind(Config);
             RemoveOrphanedEntries();
             PluginDir = Path.GetDirectoryName(Info.Location) ?? ".";
-            CacheDir = string.IsNullOrEmpty(CfgCachePath.Value)
-                ? Path.Combine(PluginDir, "cache")
-                : CfgCachePath.Value;
-            string why = LoadCache();
-            if (why != null)
-            {
-                // the one clear line when the cache is missing or unusable: the levels do not appear, nothing is patched
-                Log.LogWarning("Friendly 45 Range is inactive: " + why + " Run the extractor (see README.md) to create it.");
-                return;
-            }
-            Ready = true;
-            F45SettingsPage.Install();
             try
             {
-                var h = new Harmony(Guid);
+                CacheDir = FirstRun.CacheDirFor(CfgCachePath.Value);
+                // a good cache: the levels are on now, as before 4.0. Otherwise the cache is made in the background and
+                // the levels come on when it is done; until then nothing is patched and the game runs as without the mod.
+                if (FirstRun.Start(this))
+                    Activate();
+            }
+            catch (Exception e)
+            {
+                Log.LogError("Friendly 45 Range could not start (" + e.GetType().Name + ": " + e.Message + "). Friendly 45 is off for now. The game runs without it.");
+            }
+        }
+
+        /// <summary>the cache is loaded: patch the game, register the levels. On the first start this runs when the
+        /// background conversion has finished, in the same session. False when patching failed (the levels stay off).</summary>
+        internal bool Activate()
+        {
+            if (Ready) return true;
+            Harmony h = null;
+            try
+            {
+                h = new Harmony(Guid);
                 Patches.Apply(h);
             }
             catch (Exception e)
             {
-                Ready = false;
+                try { h?.UnpatchSelf(); } catch (Exception) { }
                 Log.LogError("Friendly 45 Range: patching the game failed, the levels are off: " + e);
-                return;
+                return false;
             }
+            Ready = true;
+            F45SettingsPage.Install();
             Registration.Hook();
             SceneManager.sceneLoaded += OnSceneLoaded;
-            Log.LogInfo($"Friendly 45 Range {Version}: cache {CacheDir} ({Manifest.total_bytes / 1048576} MB, extractor {Manifest.extractor}, made {Manifest.created})");
+            Log.LogInfo($"Friendly 45 Range {Version} is on. Converted levels: {CacheDir} ({Manifest.total_bytes / 1048576} MB, extractor {Manifest.extractor}, made {Manifest.created}).");
+#if !RELEASE
             Autotest.MaybeStart(this);
+#endif
+            return true;
+        }
+
+        void OnApplicationQuit()
+        {
+            FirstRun.Quit();
         }
 
         /// <summary>3.3: the night entries before 3.3 (Lighting.NightAmbientIntensity, default 3; NightMoonIntensity, default
@@ -195,35 +218,26 @@ namespace Friendly45Range
 
         internal static int OrphansRemoved;
 
-        string LoadCache()
+        /// <summary>null when the cache at CacheDir is good and loaded (Manifest, Scene); otherwise why not, as a short
+        /// sentence. Uses no Unity API: also run on a worker thread after the first start's conversion.</summary>
+        internal static string LoadCache()
         {
             try
             {
-                string mp = Path.Combine(CacheDir, "manifest.json");
-                if (!File.Exists(mp))
-                    return "no extracted cache at " + CacheDir + ".";
-                Manifest = Newtonsoft.Json.JsonConvert.DeserializeObject<Manifest>(File.ReadAllText(mp));
-                if (Manifest == null || !Manifest.complete)
-                    return "the cache at " + CacheDir + " is incomplete (the extractor did not finish).";
-                if (Manifest.format != CacheFormat)
-                    return $"the cache at {CacheDir} is format {Manifest.format} (extractor {Manifest.extractor}), this plugin {Version} reads format {CacheFormat} only (extractor {MinExtractor} or later): run the extractor again.";
-                if (new System.Version(Manifest.extractor ?? "0.0.0") < new System.Version(MinExtractor))
-                    return $"the cache at {CacheDir} was made by extractor {Manifest.extractor}; this plugin {Version} needs extractor {MinExtractor} or later: run the extractor again.";
-                foreach (var kv in Manifest.files)
-                {
-                    var p = Path.Combine(CacheDir, kv.Key);
-                    if (!File.Exists(p) || new FileInfo(p).Length != kv.Value.size)
-                        return "the cache at " + CacheDir + " is damaged (" + kv.Key + " missing or the wrong size).";
-                }
-                Scene = Newtonsoft.Json.JsonConvert.DeserializeObject<SceneData>(File.ReadAllText(Path.Combine(CacheDir, "scene.json")));
-                if (!CfgExtraStands.Value) DropExtraStands(Scene);
-                if (Scene == null || Scene.renderers == null || Scene.levels == null)
-                    return "scene.json in " + CacheDir + " could not be read.";
+                string why = CacheStore.Check(CacheDir, CacheFormat, MinExtractor, out var manifest);
+                if (why != null)
+                    return why;
+                var scene = Newtonsoft.Json.JsonConvert.DeserializeObject<SceneData>(File.ReadAllText(Path.Combine(CacheDir, "scene.json")));
+                if (scene == null || scene.renderers == null || scene.levels == null)
+                    return "the converted copy of the levels could not be read (scene.json)";
+                if (!CfgExtraStands.Value) DropExtraStands(scene);
+                Manifest = manifest;
+                Scene = scene;
                 return null;
             }
             catch (Exception e)
             {
-                return "reading the cache at " + CacheDir + " failed (" + e.GetType().Name + ": " + e.Message + ").";
+                return "the converted copy of the levels could not be read (" + e.GetType().Name + ": " + e.Message + ")";
             }
         }
 

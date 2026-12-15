@@ -82,7 +82,9 @@ namespace Friendly45Range
                     var t = DescField.GetValue(__instance) as TMP_Text;
                     if (t != null) t.text = "Sandbox Scene";
                 }
+#if !RELEASE
                 Autotest.NoteGridItem(sceneDef);
+#endif
             }
             catch (Exception e)
             {

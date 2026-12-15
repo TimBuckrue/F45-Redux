@@ -528,6 +528,7 @@ namespace Friendly45Range
         internal static readonly ProfilingSampler samplerMap = new ProfilingSampler("F45 sun shadow map"), samplerAo = new ProfilingSampler("F45 ambient occlusion"), samplerResolve = new ProfilingSampler("F45 shadow and AO resolve");
         internal static string TargetInfo = "";
         internal static float AoRadius = 0.25f, AoThickness = 2f, AoIntensity = 0.5f;
+#pragma warning disable CS0649   // set only by the self-test and benchmark, which the release build leaves out
         /// <summary>self-test only: 1 = the resolve uses 3.1's pixel normals everywhere (3.4), 2 = it marks the pixels that
         /// fall back to them in magenta (3.5)</summary>
         internal static int NormalMode;
@@ -540,6 +541,7 @@ namespace Friendly45Range
         /// <summary>benchmark only (3.8.2): the resolve is not drawn (the depth texture, the map, and the foliage normals still
         /// are), to measure the resolve alone</summary>
         internal static bool SkipResolve;
+#pragma warning restore CS0649
 
         /// <summary>3.8: the casters sorted by material (false: 3.7's unsorted order, for the before/after comparison)</summary>
         internal static bool SortCasters = true;

@@ -122,6 +122,46 @@ namespace Friendly45Range
             }
         }
 
+        /// <summary>4.0: when the levels are registered after the Hub's sandbox panel was built (the first start converts
+        /// them while the game runs), they are added to that panel the way its Awake adds every sandbox level: one grid
+        /// item each, from the panel's own prefab, into its own container. A panel built later lists them by itself.
+        /// Returns the number of panels changed, or -1 when a panel is there but could not be changed.</summary>
+        internal static int AddToOpenPanels()
+        {
+            try
+            {
+                var prefabF = typeof(SandboxPanel).GetField("_sandboxGridItemPrefab", Any);
+                var contF = typeof(SandboxPanel).GetField("_sandboxGridContainer", Any);
+                var defF = typeof(SandboxGridItem).GetField("_sceneDef", Any);
+                int changed = 0;
+                foreach (var panel in UnityEngine.Object.FindObjectsByType<SandboxPanel>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                {
+                    if (panel == null || !panel.gameObject.scene.IsValid()) continue;
+                    if (prefabF == null || contF == null || defF == null) return -1;
+                    var prefab = prefabF.GetValue(panel) as SandboxGridItem;
+                    var container = contF.GetValue(panel) as Transform;
+                    if (prefab == null || container == null) return -1;
+                    var listed = new HashSet<SceneDef>();
+                    foreach (var item in container.GetComponentsInChildren<SandboxGridItem>(true))
+                        if (defF.GetValue(item) is SceneDef d) listed.Add(d);
+                    bool any = false;
+                    foreach (var v in Variants)
+                    {
+                        if (!Defs.TryGetValue(v, out var def) || def == null || listed.Contains(def)) continue;
+                        UnityEngine.Object.Instantiate(prefab, container).SetScene(def, panel);
+                        any = true;
+                    }
+                    if (any) changed++;
+                }
+                return changed;
+            }
+            catch (Exception e)
+            {
+                Plugin.Log.LogWarning("[Friendly45] adding the levels to the open sandbox panel: " + e.Message);
+                return -1;
+            }
+        }
+
         static Sprite LoadIcon(LevelText text, string v)
         {
             try
