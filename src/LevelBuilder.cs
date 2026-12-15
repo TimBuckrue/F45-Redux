@@ -776,11 +776,12 @@ namespace Friendly45Range
             if (lampMoved || VendoLamp == null || PlacedVendo == null) return;
             lampMoved = true;
             Vector3 from = VendoLamp.transform.position;
-            Vector3 target = PlacedVendo.position + PlacedVendo.forward * 0.35f;
+            // 3.8.12: all the way, to 0.2 m in front of the screen (3.8.7 went 70 % of the way to 0.35 m)
+            Vector3 target = PlacedVendo.position + PlacedVendo.forward * 0.20f;
             Vector3 d = target - from; d.y = 0f;
             float dist = d.magnitude;
             if (dist < 0.05f) return;
-            Vector3 move = Vector3.ClampMagnitude(d * 0.7f, 1.5f);
+            Vector3 move = Vector3.ClampMagnitude(d, 1.5f);
             VendoLamp.transform.position = from + move;
             Plugin.Log.LogInfo($"[Friendly45] night lamp moved {move.magnitude:F2} m toward the Vendo's screen (it was {dist:F2} m from it sideways, now {(dist - move.magnitude):F2} m; height {from.y:F2} m unchanged)");
         }
