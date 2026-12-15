@@ -10,7 +10,7 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.XR.Interaction.Toolkit.UI;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     public partial class Autotest
     {

@@ -1,4 +1,4 @@
-// Friendly 45 Range: H3VR's Destructobin (the trash bin beside the player) and the explosion tracker.
+// F45-Redux: H3VR's Destructobin (the trash bin beside the player) and the explosion tracker.
 //   F45Bin   FistVR.Destructobin on H3VR's DestructionTrigger box: OnTriggerStay, for a collider whose attached
 //            rigidbody is a physical object (H3VR: FVRPhysicalObject; here: a game item, i.e. a SerializableObjectRoot,
 //            or one of this level's grabbable props), unless it is the bin itself, sits in a quickbelt slot (here:
@@ -13,7 +13,7 @@ using Footlong;
 using Footlong.Serialization;
 using UnityEngine;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     public class F45Bin : MonoBehaviour
     {
@@ -53,7 +53,7 @@ namespace Friendly45Range
             else Destroy(go);
             Destroyed++;
             Log.Add(name + (item ? " (item)" : prop ? " (prop)" : " (compound)"));
-            Plugin.Log.LogInfo("[Friendly45] trash bin: destroyed " + name);
+            Plugin.Log.LogInfo("[F45] trash bin: destroyed " + name);
         }
     }
 
@@ -67,7 +67,7 @@ namespace Friendly45Range
             recent.Add((pos, Time.realtimeSinceStartup));
             Noted++;
             if (recent.Count > 16) recent.RemoveAt(0);
-            try { Blast(pos); } catch (Exception e) { Plugin.Log.LogWarning("[Friendly45] blast: " + e.Message); }
+            try { Blast(pos); } catch (Exception e) { Plugin.Log.LogWarning("[F45] blast: " + e.Message); }
         }
 
         internal static int BlastHits;
@@ -82,7 +82,7 @@ namespace Friendly45Range
         internal static void Blast(Vector3 pos)
         {
             var bl = Plugin.Scene?.breakables?.blast;
-            if (bl == null || LevelBuilder.Current == null || bl.curve == null) return;
+            if (bl == null || LevelBuilder.Active == null || bl.curve == null) return;
             var curve = F45Sfx.Curve(bl.curve);
             int n = 0;
             foreach (var c in Physics.OverlapSphere(pos, bl.radius, ~0, QueryTriggerInteraction.Ignore))

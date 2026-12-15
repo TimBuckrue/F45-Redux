@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _env  # noqa: E402
 
 TOOLS = os.path.join(_env.ROOT, "tools")
-SCRIPT = os.path.join(TOOLS, "extract_friendly45.py")
+SCRIPT = os.path.join(TOOLS, "extract_f45.py")
 
 
 @unittest.skipUnless(_env.python(), "set F45_PYTHON or F45_RETUBED (see _env.py)")
@@ -23,7 +23,7 @@ class ExtractorTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="f45_extract_")
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.out = os.path.join(self.tmp, "cache", "Friendly45Range.new-1")
+        self.out = os.path.join(self.tmp, "cache", "F45Redux.new-1")
 
     def run_x(self, *args, timeout=120):
         cmd = [_env.python(), "-E", "-s", "-B", "-u", "-X", "utf8", SCRIPT, "--out", self.out, "--progress", "--no-previews"] + list(args)

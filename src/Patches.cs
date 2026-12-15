@@ -1,4 +1,5 @@
-// The plugin's only two Harmony patches. Both do nothing unless the scene in question is one of this plugin's levels.
+// The plugin's Harmony patches. They do nothing unless the scene in question is one of this plugin's levels, or (4.2)
+// the item in question is the Thing Flinger, or a Thing Flinger is in the scene (its kit, see VendoFlinger.cs).
 using System;
 using System.Reflection;
 using Footlong;
@@ -6,7 +7,7 @@ using Footlong.Content;
 using HarmonyLib;
 using TMPro;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     internal static class Patches
     {
@@ -35,23 +36,26 @@ namespace Friendly45Range
                 h.Patch(setScene, postfix: new HarmonyMethod(typeof(Patches), nameof(AfterGridSetScene)));
                 Applied++;
             }
+            // 4.2: the Thing Flinger in the Vendo (VendoFlinger.cs); when these cannot be patched, it is simply not listed
+            VendoFlinger.Patch(h);
+            if (VendoFlinger.Patched) Applied += 5;
         }
 
         // 3.1: the disc's back-face grips and the pots' wall grips are not offered to a distance grab (today's behavior)
         static void BeforeDistanceGrab(Throwable target)
         {
-            try { if (LevelBuilder.Current != null) F45Grips.SuspendNearOnly(target); } catch (Exception) { }
+            try { if (LevelBuilder.Active != null) F45Grips.SuspendNearOnly(target); } catch (Exception) { }
         }
 
         static void AfterDistanceGrab(InteractionHand __instance)
         {
             try { F45Grips.ResumeNearOnly(); } catch (Exception) { }
-            if (LevelBuilder.Current != null) DistanceGrabFix.After(__instance);
+            if (LevelBuilder.Active != null) DistanceGrabFix.After(__instance);
         }
 
         static void BeforeFrag(FragExplosion __instance)
         {
-            try { if (LevelBuilder.Current != null && __instance != null) Explosions.Note(__instance.transform.position); } catch (Exception) { }
+            try { if (LevelBuilder.Active != null && __instance != null) Explosions.Note(__instance.transform.position); } catch (Exception) { }
         }
 
         static void BeforeTransition(SceneDef sceneDef)
@@ -61,13 +65,13 @@ namespace Friendly45Range
                 string v = Registration.VariantOf(sceneDef);
                 if (v != null)
                 {
-                    Plugin.Log.LogInfo($"[Friendly45] {v}: scene transition requested; reading the cache");
+                    Plugin.Log.LogInfo($"[F45] {v}: scene transition requested; reading the cache");
                     CacheFiles.BeginPreload(v);
                 }
             }
             catch (Exception e)
             {
-                Plugin.Log.LogError("[Friendly45] " + e);
+                Plugin.Log.LogError("[F45] " + e);
             }
         }
 
@@ -88,7 +92,7 @@ namespace Friendly45Range
             }
             catch (Exception e)
             {
-                Plugin.Log.LogError("[Friendly45] " + e);
+                Plugin.Log.LogError("[F45] " + e);
             }
         }
     }

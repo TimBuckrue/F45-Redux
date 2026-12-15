@@ -36,12 +36,12 @@ REGISTRY = ((r"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath"),
 
 
 def default_cache(tools):
-    """where the plugin looks for the cache: <BepInEx>\\cache\\Friendly45Range when tools is the extractor's folder in
+    """where the plugin looks for the cache: <BepInEx>\\cache\\F45Redux when tools is the extractor's folder in
     an installed copy (<BepInEx>\\plugins\\<mod>\\tools); else the repository's own "cache" folder"""
     mod = os.path.dirname(os.path.abspath(tools))
     plugins = os.path.dirname(mod)
     if os.path.basename(plugins).lower() == "plugins" and os.path.isdir(os.path.join(os.path.dirname(plugins), "core")):
-        return os.path.join(os.path.dirname(plugins), "cache", "Friendly45Range")
+        return os.path.join(os.path.dirname(plugins), "cache", "F45Redux")
     return os.path.join(mod, "cache")
 
 

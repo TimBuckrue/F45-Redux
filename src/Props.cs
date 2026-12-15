@@ -1,4 +1,4 @@
-// Friendly 45 Range: H3VR's default vault props and items.
+// F45-Redux: H3VR's default vault props and items.
 //   F45HitTarget / F45HitRelay: a bullet hit (the game's own IGetHit, called on the collider's GameObject by
 //   ProjectileCbHitSend) shatters a clay pot or pigeon into H3VR's own shard pieces, or knocks a standee over.
 //   VaultItems: H3VR2 stand-ins for H3VR's guns, magazines, and ammunition, spawned with Items.SpawnItemAsync (the
@@ -11,7 +11,7 @@ using Footlong.Ballistics;
 using Footlong.Content;
 using UnityEngine;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     /// <summary>The game's own hit interface (IGetHit) on every collider of a breakable prop: H3VR2's bullets
     /// (ProjectileCbHitSend) and explosions reach H3VR's damage rules through it.</summary>
@@ -171,7 +171,7 @@ namespace Friendly45Range
                 Report.Add($"{it.id} -> {used} ({m.match}) at {pos}");
                 SpawnOne(b, def, pos, rot, table, onTable, fwd, it, all);
             }
-            foreach (var r in Report) Plugin.Log.LogInfo("[Friendly45] vault item: " + r);
+            foreach (var r in Report) Plugin.Log.LogInfo("[F45] vault item: " + r);
         }
 
         /// <summary>H3VR2's model differs from H3VR's: lie it on its largest face (thinnest axis up), its long axis along
@@ -221,7 +221,7 @@ namespace Friendly45Range
                 if (go != null && table) LayFlat(go, tb, h3Fwd);
                 if (go != null && it.rounds != null && it.rounds.Length > 0) Load(go, def, it, all);
             }
-            catch (Exception e) { Plugin.Log.LogWarning($"[Friendly45] spawning {def.name} failed: {e.Message}"); }
+            catch (Exception e) { Plugin.Log.LogWarning($"[F45] spawning {def.name} failed: {e.Message}"); }
         }
 
         // ---- loaded magazines and clips (H3VR's VaultElement.LoadedRoundsInMag, FireArmRoundClass values)
@@ -273,9 +273,9 @@ namespace Friendly45Range
                 rec.Expected = rec.Capacity > 0 ? Mathf.Min(rec.Stored, rec.Capacity) : rec.Stored;
                 bool ok = RoundContainerUtil.TryLoadRoundContainer(go, pick, rec.Stored);
                 rec.Note = $"H3VR {H3Class(cls)} x{rec.Stored} -> {pick.name} ({why}), capacity {rec.Capacity}{(ok ? "" : ", NOT LOADED")}";
-                Plugin.Log.LogInfo($"[Friendly45] loaded {it.id} ({def.name}): {rec.Note}");
+                Plugin.Log.LogInfo($"[F45] loaded {it.id} ({def.name}): {rec.Note}");
             }
-            catch (Exception e) { rec.Note = "loading failed: " + e.Message; Plugin.Log.LogWarning($"[Friendly45] loading {def.name}: {e}"); }
+            catch (Exception e) { rec.Note = "loading failed: " + e.Message; Plugin.Log.LogWarning($"[F45] loading {def.name}: {e}"); }
         }
 
         /// <summary>the rounds now in a spawned magazine or clip (-1: none of the game's containers on it)</summary>

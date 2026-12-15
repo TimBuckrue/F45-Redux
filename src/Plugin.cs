@@ -1,4 +1,4 @@
-// Friendly 45 Range for RETUBED: H3VR's "Friendly 45 Range" (day) and "Spooky 45 Range" (night) as two H3VR2 sandbox
+// F45-Redux for RETUBED: H3VR's "Friendly 45 Range" (day) and "Spooky 45 Range" (night) as two H3VR2 sandbox
 // levels, built at runtime from a cache the player's extractor makes from their own H3VR install.
 //
 // How it fits into the game (all verified against RETUBED's recovered source, port/src):
@@ -9,7 +9,9 @@
 //     bundle, so the game loads that scene (its player rig, managers, and Vendo) and this plugin then replaces its
 //     geometry with Friendly 45.
 //   - Leaving is the pause menu's "Return To Hub" button (PauseMenuSceneOptions, as the game's outdoor sandboxes have).
-//   - 4.0: the cache is in BepInEx\cache\Friendly45Range and the plugin makes it itself on the first start (FirstRun.cs).
+//   - 4.0: the cache is in BepInEx's cache folder and the plugin makes it itself on the first start (FirstRun.cs).
+//   - 4.2: the mod is F45-Redux (it was Friendly 45 Range). Its config, settings section, and cache carry over from the
+//     old name once, and it stays off while an old copy is still installed (Rename.cs).
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -22,14 +24,14 @@ using HarmonyLib;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     [BepInPlugin(Guid, Name, Version)]
     public class Plugin : BaseUnityPlugin
     {
-        public const string Guid = "retubed.mods.friendly45range";
-        public const string Name = "Friendly 45 Range";
-        public const string Version = "4.0.0";
+        public const string Guid = "retubed.mods.f45redux";
+        public const string Name = "F45-Redux";
+        public const string Version = "4.2.0";
         public const string MinExtractor = "2.9.0";
         public const int CacheFormat = 7;
 
@@ -69,6 +71,12 @@ namespace Friendly45Range
         {
             Instance = this;
             Log = Logger;
+            // 4.2: an old copy (Friendly 45 Range) has another GUID, so BepInEx loads it too. Both would register the
+            // levels: this one stays off, binds nothing (no config file is written), and leaves the old copy's files alone
+            if (OldCopyInstalled())
+                return;
+            MoveOldConfig();
+            MoveOldSection();
             CfgH3VRPath = Config.Bind("General", "H3VRPath", "",
                 "The folder H3VR is installed in, if the mod does not find it through Steam.");
             CfgCachePath = Config.Bind("General", "CachePath", "",
@@ -132,7 +140,7 @@ namespace Friendly45Range
             }
             catch (Exception e)
             {
-                Log.LogError("Friendly 45 Range could not start (" + e.GetType().Name + ": " + e.Message + "). Friendly 45 is off for now. The game runs without it.");
+                Log.LogError("F45-Redux could not start (" + e.GetType().Name + ": " + e.Message + "). F45-Redux is off for now. The game runs without it.");
             }
         }
 
@@ -150,14 +158,15 @@ namespace Friendly45Range
             catch (Exception e)
             {
                 try { h?.UnpatchSelf(); } catch (Exception) { }
-                Log.LogError("Friendly 45 Range: patching the game failed, the levels are off: " + e);
+                Log.LogError("F45-Redux: patching the game failed, the levels are off: " + e);
                 return false;
             }
             Ready = true;
+            F45Textures.Check();
             F45SettingsPage.Install();
             Registration.Hook();
             SceneManager.sceneLoaded += OnSceneLoaded;
-            Log.LogInfo($"Friendly 45 Range {Version} is on. Converted levels: {CacheDir} ({Manifest.total_bytes / 1048576} MB, extractor {Manifest.extractor}, made {Manifest.created}).");
+            Log.LogInfo($"F45-Redux {Version} is on. Converted levels: {CacheDir} ({Manifest.total_bytes / 1048576} MB, extractor {Manifest.extractor}, made {Manifest.created}).");
 #if !RELEASE
             Autotest.MaybeStart(this);
 #endif
@@ -192,10 +201,10 @@ namespace Friendly45Range
                     if (!parsed || Mathf.Abs(v - def) > 1e-4f) old.Add($"{key} = {val}");
                 }
                 if (old.Count > 0)
-                    Log.LogInfo($"[Friendly45] config: the old night entries {string.Join(", ", old.ToArray())} are no longer read (3.3: the night is H3VR's own). " +
+                    Log.LogInfo($"[F45] config: the old night entries {string.Join(", ", old.ToArray())} are no longer read (3.3: the night is H3VR's own). " +
                                 $"Use Lighting.NightAmbient (1 = H3VR, now {CfgNightAmbient.Value}) and Lighting.NightMoon (0 = none, as in H3VR, now {CfgNightMoon.Value}) instead.");
             }
-            catch (Exception e) { Log.LogWarning("[Friendly45] config: reading the old night entries: " + e.Message); }
+            catch (Exception e) { Log.LogWarning("[F45] config: reading the old night entries: " + e.Message); }
         }
 
         /// <summary>3.8: entries in this plugin's config file that no setting reads any more (left from earlier versions:
@@ -205,18 +214,90 @@ namespace Friendly45Range
         {
             try
             {
-                var prop = typeof(ConfigFile).GetProperty("OrphanedEntries", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
-                if (!(prop?.GetValue(Config, null) is Dictionary<ConfigDefinition, string> orphans) || orphans.Count == 0) return;
+                var orphans = Orphans();
+                if (orphans == null || orphans.Count == 0) return;
                 var gone = orphans.Select(kv => $"{kv.Key.Section}.{kv.Key.Key} = {kv.Value}").ToList();
                 orphans.Clear();
                 Config.Save();
                 OrphansRemoved = gone.Count;
-                Log.LogInfo($"[Friendly45] config: {gone.Count} entr{(gone.Count == 1 ? "y" : "ies")} no setting reads any more removed from the file: {string.Join(", ", gone.ToArray())}");
+                Log.LogInfo($"[F45] config: {gone.Count} entr{(gone.Count == 1 ? "y" : "ies")} no setting reads any more removed from the file: {string.Join(", ", gone.ToArray())}");
             }
-            catch (Exception e) { Log.LogWarning("[Friendly45] config: removing entries no longer read: " + e.Message); }
+            catch (Exception e) { Log.LogWarning("[F45] config: removing entries no longer read: " + e.Message); }
         }
 
         internal static int OrphansRemoved;
+
+        /// <summary>BepInEx's entries read from the file that no Bind has claimed yet (not public in BepInEx 5)</summary>
+        Dictionary<ConfigDefinition, string> Orphans()
+        {
+            var prop = typeof(ConfigFile).GetProperty("OrphanedEntries", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+            return prop?.GetValue(Config, null) as Dictionary<ConfigDefinition, string>;
+        }
+
+        /// <summary>4.2: true when a copy of the mod under its old name (Friendly45Range.dll, GUID
+        /// retubed.mods.friendly45range) is installed, with one line that says what to do</summary>
+        bool OldCopyInstalled()
+        {
+            try
+            {
+                var found = OldName.Copies(Paths.PluginPath);
+                if (BepInEx.Bootstrap.Chainloader.PluginInfos.TryGetValue(OldName.Guid, out var info) && !string.IsNullOrEmpty(info?.Location) &&
+                    !found.Exists(f => string.Equals(Path.GetFullPath(f), Path.GetFullPath(info.Location), StringComparison.OrdinalIgnoreCase)))
+                    found.Add(info.Location);
+                if (found.Count == 0) return false;
+                var folders = found.Select(f => Path.GetDirectoryName(f)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                Log.LogWarning($"F45-Redux is off for now. Its older version {OldName.Title} is still installed in {string.Join(", ", folders)}. " +
+                               $"Remove {OldName.Title} on the Mods page, then start the game again. Your settings and converted levels carry over.");
+                return true;
+            }
+            catch (Exception e)
+            {
+                Log.LogWarning("[F45] looking for an older copy of the mod: " + e.Message);
+                return false;
+            }
+        }
+
+        /// <summary>4.2: the old config file becomes this plugin's, once. BepInEx made the ConfigFile (and read the file
+        /// of the new GUID, absent then) in the plugin's constructor, before Awake; nothing is bound yet, so the old file
+        /// is moved into place and read again here.</summary>
+        void MoveOldConfig()
+        {
+            try
+            {
+                var from = OldName.MoveConfig(Config.ConfigFilePath);
+                if (from == null) return;
+                Config.Reload();
+                Log.LogInfo($"[F45] config: the settings in {Path.GetFileName(from)} carried over to {Path.GetFileName(Config.ConfigFilePath)}.");
+            }
+            catch (Exception e)
+            {
+                Log.LogWarning($"[F45] config: the settings in {OldName.Guid}.cfg could not be carried over ({e.Message}). The defaults are used.");
+            }
+        }
+
+        /// <summary>4.2: the values in [Friendly 45 Settings] move to [F45-Redux Settings], once. They are BepInEx's orphaned
+        /// entries until bound, so they are moved there before anything is bound. A value the new section already has
+        /// wins. The next save writes the new section, and the old one is gone from the file.</summary>
+        void MoveOldSection()
+        {
+            try
+            {
+                var orphans = Orphans();
+                if (orphans == null) return;
+                var moved = new List<string>();
+                foreach (var kv in orphans.Where(k => k.Key.Section == OldName.Section).ToList())
+                {
+                    orphans.Remove(kv.Key);
+                    var def = new ConfigDefinition(F45Graphics.Section, kv.Key.Key);
+                    if (orphans.ContainsKey(def)) continue;
+                    orphans[def] = kv.Value;
+                    moved.Add($"{kv.Key.Key} = {kv.Value}");
+                }
+                if (moved.Count > 0)
+                    Log.LogInfo($"[F45] config: the values in [{OldName.Section}] moved to [{F45Graphics.Section}] ({string.Join(", ", moved.ToArray())}).");
+            }
+            catch (Exception e) { Log.LogWarning("[F45] config: moving the old settings section: " + e.Message); }
+        }
 
         /// <summary>null when the cache at CacheDir is good and loaded (Manifest, Scene); otherwise why not, as a short
         /// sentence. Uses no Unity API: also run on a worker thread after the first start's conversion.</summary>
@@ -248,7 +329,7 @@ namespace Friendly45Range
             string variant = Registration.VariantOfCurrentScene();
             if (variant == null)
                 return;
-            Log.LogInfo($"[Friendly45] {variant}: scene loaded ({scene.name}); building the level");
+            Log.LogInfo($"[F45] {variant}: scene loaded ({scene.name}); building the level");
             LevelBuilder.Begin(this, scene, variant);
         }
 
@@ -267,7 +348,7 @@ namespace Friendly45Range
         internal static void Verbose(string msg)
         {
             if (CfgVerbose != null && CfgVerbose.Value)
-                Log.LogInfo("[Friendly45] " + msg);
+                Log.LogInfo("[F45] " + msg);
         }
     }
 }

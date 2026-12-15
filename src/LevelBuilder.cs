@@ -18,7 +18,7 @@ using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 using Debug = UnityEngine.Debug;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     public partial class LevelBuilder : MonoBehaviour
     {
@@ -65,7 +65,7 @@ namespace Friendly45Range
 
         internal static void Begin(Plugin plugin, Scene scene, string variant)
         {
-            var go = new GameObject("Friendly45Range (" + variant + ")");
+            var go = new GameObject("F45Redux (" + variant + ")");
             SceneManager.MoveGameObjectToScene(go, scene);
             var b = go.AddComponent<LevelBuilder>();
             b.Variant = variant;
@@ -89,12 +89,22 @@ namespace Friendly45Range
         // 3.1: the shadow / AO passes and their textures, and the H3VR post-processing volume, exist only in the level
         void ReleaseGraphics()
         {
-            try { F45Shading.LevelGone(this); } catch (Exception e) { Plugin.Log.LogWarning("[Friendly45] shading release: " + e.Message); }
-            try { F45PostFx.Remove("left the level"); } catch (Exception e) { Plugin.Log.LogWarning("[Friendly45] post-processing release: " + e.Message); }
+            try { F45Shading.LevelGone(this); } catch (Exception e) { Plugin.Log.LogWarning("[F45] shading release: " + e.Message); }
+            try { F45PostFx.Remove("left the level"); } catch (Exception e) { Plugin.Log.LogWarning("[F45] post-processing release: " + e.Message); }
         }
 
         void OnDestroy()
         {
+            if (KitMode)
+            {
+                // 4.2: the Thing Flinger's kit in one of the game's own sandbox levels: it changed nothing of the scene
+                foreach (var o in Created)
+                    if (o != null) Destroy(o);
+                Stats.DestroyedAssets = Created.Count;
+                if (Kit == this) Kit = null;
+                Plugin.Log.LogInfo($"[F45] Thing Flinger: left the level; {Created.Count} created assets destroyed");
+                return;
+            }
             FLSceneManager.BeforeSceneExit -= OnBeforeSceneExit;
             RestoreProjectileBounds();
             ReleaseGraphics();
@@ -105,31 +115,61 @@ namespace Friendly45Range
             Stats.DestroyedAssets = Created.Count;
             if (Current == this) Current = null;
             CacheFiles.Release();
-            Plugin.Log.LogInfo($"[Friendly45] {Variant}: level unloaded; {Created.Count} created assets destroyed, lighting restored");
+            Plugin.Log.LogInfo($"[F45] {Variant}: level unloaded; {Created.Count} created assets destroyed, lighting restored");
         }
 
         internal T TrackObject<T>(T o) where T : UnityEngine.Object => Track(o);
-        internal int TexturesSkip;     // top mip levels left out of the level's textures (Texture Quality, 3.0)
+        /// <summary>4.1: RETUBED's Texture Quality group offset the level's world textures were made at (int.MinValue
+        /// without the group), and which textures are world textures (F45Textures.WorldSet)</summary>
+        internal int TexturesOffset = int.MinValue;
+        internal bool[] WorldTextures;
+        internal int WorldTextureCount, TextureRebuilds;
+        internal string LastTextureRebuild = "none";
         internal int TextureCount => textures != null ? textures.Length : 0;
+        float nextGroupCheck;
 
-        /// <summary>3.0, Texture Quality changed while in the level: every cache texture is uploaded again with `skip` top
-        /// levels left out (read from the cache folder again: the build's file buffers are released), and every material
-        /// the level made points at the new one; the old ones are destroyed. Returns how many were replaced.</summary>
-        internal int RebuildTextures(int skip)
+        /// <summary>4.1: RETUBED's Texture Quality changed while in the level (its group's offset): the level's textures
+        /// are not readable, so Unity cannot re-upload them by itself; the world textures are made again from the cache
+        /// (read from the cache folder again: the build's file buffers are released), each uploaded at the new limit,
+        /// and every material the level made points at the new one; the old ones are destroyed. The protected textures
+        /// (panel, particles, small, data) are left as they are. Checked twice a second.</summary>
+        void Update()
         {
-            if (textures == null || Plugin.Scene?.textures == null) return 0;
+            if (!Built || TexturesOffset == int.MinValue || Time.realtimeSinceStartup < nextGroupCheck) return;
+            nextGroupCheck = Time.realtimeSinceStartup + 0.5f;
+            try
+            {
+                int now = F45Textures.Offset();
+                if (now == int.MinValue || now == TexturesOffset) return;
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                int was = TexturesOffset, n = RebuildTextures(now);
+                TextureRebuilds++;
+                LastTextureRebuild = $"group offset {was} -> {now}: {n} world textures made again in {sw.ElapsedMilliseconds} ms";
+                Plugin.Log.LogInfo($"[F45] {Variant}: RETUBED's Texture Quality changed ({LastTextureRebuild})");
+            }
+            catch (Exception e)
+            {
+                TexturesOffset = int.MinValue;      // not tried again in this level
+                Plugin.Log.LogWarning("[F45] following RETUBED's Texture Quality in the level: " + e.Message);
+            }
+        }
+
+        internal int RebuildTextures(int offset)
+        {
+            TexturesOffset = offset;
+            if (textures == null || WorldTextures == null || Plugin.Scene?.textures == null) return 0;
             var swap = new Dictionary<Texture, Texture2D>();
             foreach (var t in Plugin.Scene.textures)
             {
-                if (t.id < 0 || t.id >= textures.Length || textures[t.id] == null) continue;
+                if (t.id < 0 || t.id >= textures.Length || textures[t.id] == null || t.id >= WorldTextures.Length || !WorldTextures[t.id]) continue;
                 try
                 {
                     var bytes = System.IO.File.ReadAllBytes(System.IO.Path.Combine(Plugin.CacheDir, t.file));
-                    var nt = Track(Assets.Texture(bytes, "F45 " + t.name, skip));
+                    var nt = Track(Assets.Texture(bytes, "F45 " + t.name, true));
                     swap[textures[t.id]] = nt;
                     textures[t.id] = nt;
                 }
-                catch (Exception e) { Plugin.Log.LogWarning($"[Friendly45] texture quality: {t.name}: {e.Message}"); }
+                catch (Exception e) { Plugin.Log.LogWarning($"[F45] texture quality: {t.name}: {e.Message}"); }
             }
             foreach (var o in Created)
             {
@@ -141,7 +181,6 @@ namespace Friendly45Range
                 }
             }
             foreach (var old in swap.Keys) { Created.Remove(old); Destroy(old); }
-            TexturesSkip = skip;
             return swap.Count;
         }
         internal Texture2D TextureAt(int id) => textures != null && id >= 0 && id < textures.Length ? textures[id] : null;
@@ -186,7 +225,7 @@ namespace Friendly45Range
                 Hold(); yield return null;
             }
             if (err != null) { Fail("colliders", err); yield break; }
-            try { PlacePlayer(data); } catch (Exception e) { Plugin.Log.LogError("[Friendly45] placing the player: " + e); }
+            try { PlacePlayer(data); } catch (Exception e) { Plugin.Log.LogError("[F45] placing the player: " + e); }
             // 4. textures, materials, renderers
             foreach (var s in new[] { Textures(data, files), MaterialsStep(data), Renderers(data, bin), Lods(data) })
             {
@@ -200,28 +239,28 @@ namespace Friendly45Range
                 if (err != null) { Fail("geometry", err); yield break; }
             }
             // 5. environment, targets, Vendo, ambience, nav mesh
-            try { Environment(data, files); } catch (Exception e) { Plugin.Log.LogError("[Friendly45] environment: " + e); Stats.Errors++; }
+            try { Environment(data, files); } catch (Exception e) { Plugin.Log.LogError("[F45] environment: " + e); Stats.Errors++; }
             Hold(); yield return null;
-            try { ExtendProjectileBounds(data); } catch (Exception e) { Plugin.Log.LogError("[Friendly45] projectile bounds: " + e); Stats.Errors++; }
-            try { FxSetup(data, files, bin); } catch (Exception e) { Plugin.Log.LogError("[Friendly45] effects and sounds: " + e); Stats.Errors++; }
-            try { if (Plugin.CfgTargets.Value) Bodies(data, bin); } catch (Exception e) { Plugin.Log.LogError("[Friendly45] steel targets: " + e); Stats.Errors++; }
-            try { PlaceVendo(data); } catch (Exception e) { Plugin.Log.LogError("[Friendly45] Vendo: " + e); Stats.Errors++; }
-            try { Ambience(data, files); } catch (Exception e) { Plugin.Log.LogError("[Friendly45] ambience: " + e); Stats.Errors++; }
+            try { ExtendProjectileBounds(data); } catch (Exception e) { Plugin.Log.LogError("[F45] projectile bounds: " + e); Stats.Errors++; }
+            try { FxSetup(data, files, bin); } catch (Exception e) { Plugin.Log.LogError("[F45] effects and sounds: " + e); Stats.Errors++; }
+            try { if (Plugin.CfgTargets.Value) Bodies(data, bin); } catch (Exception e) { Plugin.Log.LogError("[F45] steel targets: " + e); Stats.Errors++; }
+            try { PlaceVendo(data); } catch (Exception e) { Plugin.Log.LogError("[F45] Vendo: " + e); Stats.Errors++; }
+            try { Ambience(data, files); } catch (Exception e) { Plugin.Log.LogError("[F45] ambience: " + e); Stats.Errors++; }
             Hold(); yield return null;
             if (Plugin.CfgNavMesh.Value)
             {
                 var sw = Stopwatch.StartNew();
-                try { BuildNavMesh(); } catch (Exception e) { Plugin.Log.LogError("[Friendly45] nav mesh: " + e); Stats.Errors++; }
+                try { BuildNavMesh(); } catch (Exception e) { Plugin.Log.LogError("[F45] nav mesh: " + e); Stats.Errors++; }
                 Stats.NavMeshSeconds = sw.Elapsed.TotalSeconds;
             }
-            try { PlacePlayer(data); } catch (Exception e) { Plugin.Log.LogError("[Friendly45] placing the player: " + e); }
-            try { if (Plugin.CfgItems.Value) VaultItems.Spawn(this, data); } catch (Exception e) { Plugin.Log.LogError("[Friendly45] vault items: " + e); Stats.Errors++; }
+            try { PlacePlayer(data); } catch (Exception e) { Plugin.Log.LogError("[F45] placing the player: " + e); }
+            try { if (Plugin.CfgItems.Value) VaultItems.Spawn(this, data); } catch (Exception e) { Plugin.Log.LogError("[F45] vault items: " + e); Stats.Errors++; }
             CacheFiles.Release();
             Stats.BuildSeconds = total.Elapsed.TotalSeconds;
             Built = true;
-            try { TagFoliage(); } catch (Exception e) { Plugin.Log.LogWarning("[Friendly45] tagging the foliage: " + e.Message); }
-            try { F45Graphics.Apply(this, Variant + " level built"); } catch (Exception e) { Plugin.Log.LogError("[Friendly45] settings: " + e); }
-            Plugin.Log.LogInfo($"[Friendly45] {Variant}: built in {Stats.BuildSeconds:F1} s: {Stats.Renderers} renderers, " +
+            try { TagFoliage(); } catch (Exception e) { Plugin.Log.LogWarning("[F45] tagging the foliage: " + e.Message); }
+            try { F45Graphics.Apply(this, Variant + " level built"); } catch (Exception e) { Plugin.Log.LogError("[F45] settings: " + e); }
+            Plugin.Log.LogInfo($"[F45] {Variant}: built in {Stats.BuildSeconds:F1} s: {Stats.Renderers} renderers, " +
                                $"{Stats.Triangles:N0} triangles, {Stats.Materials} materials ({Stats.MaterialFallbacks} fallback), " +
                                $"{Stats.Textures} textures ({Stats.TextureBytes / 1048576} MB), {Stats.Colliders} colliders, " +
                                $"{Stats.Bodies} steel-target bodies, {Stats.Props} props ({Stats.Shards} shards), nav mesh {(NavMeshBuilt ? "built" : "not built")}, {Stats.Errors} error(s)");
@@ -234,7 +273,7 @@ namespace Friendly45Range
         {
             Failed = true;
             Failure = what + ": " + (e?.Message ?? "?");
-            Plugin.Log.LogError($"[Friendly45] {Variant}: building the level failed at {what}: {e}");
+            Plugin.Log.LogError($"[F45] {Variant}: building the level failed at {what}: {e}");
             Stats.Errors++;
             // never leave the player in a black void: send them back to the Hub
             ViewFade.FadeToColor(default(Color), 0.3f);
@@ -283,7 +322,7 @@ namespace Friendly45Range
                     Stats.UnknownRoots.Add(r.name);
             }
             if (Stats.StripMissing.Count > 0 || Stats.UnknownRoots.Count > 0)
-                Plugin.Log.LogWarning($"[Friendly45] the borrowed scene differs from what this plugin knows: missing [{string.Join(", ", Stats.StripMissing)}], unknown [{string.Join(", ", Stats.UnknownRoots)}]");
+                Plugin.Log.LogWarning($"[F45] the borrowed scene differs from what this plugin knows: missing [{string.Join(", ", Stats.StripMissing)}], unknown [{string.Join(", ", Stats.UnknownRoots)}]");
             Plugin.Verbose("stripped: " + string.Join(", ", Stats.Stripped));
         }
 
@@ -409,10 +448,14 @@ namespace Friendly45Range
         // ------------------------------------------------------------------------------------------------ textures etc.
         Texture2D white, flatNormal;
 
-        IEnumerator Textures(SceneData data, Dictionary<string, byte[]> files)
+        /// <summary>the texture table (filled by the caller), the world-texture set, and the two small textures every
+        /// material may use</summary>
+        void BasicTextures(SceneData data)
         {
             textures = new Texture2D[data.textures.Count];
-            TexturesSkip = F45Graphics.TextureSkip;
+            WorldTextures = F45Textures.WorldSet(data);
+            WorldTextureCount = WorldTextures.Count(w => w);
+            TexturesOffset = F45Textures.Offset();
             white = Track(new Texture2D(4, 4, TextureFormat.RGBA32, false) { name = "F45 white" });
             var px = new Color32[16];
             for (int i = 0; i < 16; i++) px[i] = new Color32(255, 255, 255, 255);
@@ -421,18 +464,23 @@ namespace Friendly45Range
             flatNormal = Track(new Texture2D(4, 4, TextureFormat.RGBA32, false, true) { name = "F45 flat normal" });
             for (int i = 0; i < 16; i++) px[i] = new Color32(128, 128, 128, 128);
             flatNormal.SetPixels32(px); flatNormal.Apply(false, true);
+        }
+
+        IEnumerator Textures(SceneData data, Dictionary<string, byte[]> files)
+        {
+            BasicTextures(data);
             foreach (var t in data.textures)
             {
                 try
                 {
-                    textures[t.id] = Track(Assets.Texture(files[t.file], "F45 " + t.name, F45Graphics.TextureSkip));
+                    textures[t.id] = Track(Assets.Texture(files[t.file], "F45 " + t.name, t.id < WorldTextures.Length && WorldTextures[t.id]));
                     Stats.Textures++;
                     Stats.TextureBytes += t.bytes;
                 }
                 catch (Exception e)
                 {
                     Stats.TextureFailures++;
-                    Plugin.Log.LogWarning($"[Friendly45] texture {t.id} {t.name}: {e.Message}");
+                    Plugin.Log.LogWarning($"[F45] texture {t.id} {t.name}: {e.Message}");
                 }
                 if (TimeUp) yield return null;
             }
@@ -646,7 +694,7 @@ namespace Friendly45Range
                     SkyMaterial.SetColor("_Tint", Env.Col(env.skybox.tint));
                     RenderSettings.skybox = SkyMaterial;
                 }
-                else Plugin.Log.LogWarning("[Friendly45] Skybox/Cubemap shader not found; the sky stays plain");
+                else Plugin.Log.LogWarning("[F45] Skybox/Cubemap shader not found; the sky stays plain");
             }
             if (HeadCamera != null) HeadCamera.clearFlags = CameraClearFlags.Skybox;
             // reflections: H3VR's captured cubemap as the default reflection (the scene's own probes are stripped)
@@ -755,10 +803,10 @@ namespace Friendly45Range
                 r.renderingLayerMask |= F45Shading.FoliageLayerBit;
                 FoliageRenderers++;
             }
-            Plugin.Log.LogInfo($"[Friendly45] {FoliageRenderers} foliage renderer(s) tagged for the shading's foliage normals");
+            Plugin.Log.LogInfo($"[F45] {FoliageRenderers} foliage renderer(s) tagged for the shading's foliage normals");
             int props = 0;
             foreach (var rb in GetComponentsInChildren<Rigidbody>(true)) if (rb != null) props += F45Shading.TagProps(rb.gameObject);
-            Plugin.Log.LogInfo($"[Friendly45] {props} prop renderer(s) tagged for the shading's prop normals");
+            Plugin.Log.LogInfo($"[F45] {props} prop renderer(s) tagged for the shading's prop normals");
         }
 
         internal const float MoonElevation = 35f, MoonYaw = 15f;
@@ -767,19 +815,24 @@ namespace Friendly45Range
         internal Light VendoLamp;            // 3.3: H3VR's night spot, in front of the Vendo (night only)
         internal Transform PlacedVendo;      // 3.8.7: the Vendo where the level put it
         bool lampMoved;
+        /// <summary>3.8.14: where the lamp hangs and where it points, in the Vendo's own space (the self-test reads them).
+        /// 4.2: forward 0.57 m, where the lamp has always ended up: from 3.8.14 to 4.1 MoveLampToVendo hung it 0.297 m in
+        /// front, and PlaceVendo's older 3.3 step ("a light within the Vendo's footprint moves to its face plus 0.25 m")
+        /// then pushed it straight forward to 0.57 m. The world position is unchanged; the lamp now skips that step.</summary>
+        internal static readonly Vector3 LampFromVendo = new Vector3(0f, 1.863f, 0.57f), LampAimFromVendo = new Vector3(0f, -0.9387f, 0.3446f);
         /// <summary>3.8.14: H3VR's lamp hangs over its item kiosk and points out across the ground; the Vendo stands a
         /// little beside that spot here, so the light did not look as if the Vendo's screen cast it. The lamp now hangs
-        /// on the Vendo's center line, 1.86 m up and 0.30 m in front of it, pointing down and a little forward (20
+        /// on the Vendo's center line, 1.86 m up and 0.57 m in front of it, pointing down and a little forward (20
         /// degrees from straight down), with no lean to either side: placed by hand in the level and then centered.
         /// H3VR's type, range, cone, color, and brightness. Runs once, when both exist.</summary>
         void MoveLampToVendo()
         {
             if (lampMoved || VendoLamp == null || PlacedVendo == null) return;
             lampMoved = true;
-            VendoLamp.transform.position = PlacedVendo.TransformPoint(new Vector3(0f, 1.863f, 0.297f));
-            VendoLamp.transform.rotation = Quaternion.LookRotation(PlacedVendo.TransformDirection(new Vector3(0f, -0.9387f, 0.3446f)), PlacedVendo.forward);
+            VendoLamp.transform.position = PlacedVendo.TransformPoint(LampFromVendo);
+            VendoLamp.transform.rotation = Quaternion.LookRotation(PlacedVendo.TransformDirection(LampAimFromVendo), PlacedVendo.forward);
             var lo = PlacedVendo.InverseTransformPoint(VendoLamp.transform.position); var ld = PlacedVendo.InverseTransformDirection(VendoLamp.transform.forward);
-            Plugin.Log.LogInfo($"[Friendly45] night lamp: {VendoLamp.type}, range {VendoLamp.range:F1} m, spot angle {VendoLamp.spotAngle:F0}; from the Vendo: right {lo.x:F3}, up {lo.y:F3}, forward {lo.z:F3} m; pointing right {ld.x:F3}, up {ld.y:F3}, forward {ld.z:F3}");
+            Plugin.Log.LogInfo($"[F45] night lamp: {VendoLamp.type}, range {VendoLamp.range:F1} m, spot angle {VendoLamp.spotAngle:F0}; from the Vendo: right {lo.x:F3}, up {lo.y:F3}, forward {lo.z:F3} m; pointing right {ld.x:F3}, up {ld.y:F3}, forward {ld.z:F3}");
         }
         internal LightData LampSource;       // its values as H3VR has them
         internal uint LampLayers;
@@ -901,7 +954,7 @@ namespace Friendly45Range
             foreach (var cand in tries)
             {
                 var p = cand;
-                if (!LevelGround(p, vendo, out var gy)) { Plugin.Log.LogInfo($"[Friendly45] Vendo candidate {p}: rejected, no level ground below"); continue; }
+                if (!LevelGround(p, vendo, out var gy)) { Plugin.Log.LogInfo($"[F45] Vendo candidate {p}: rejected, no level ground below"); continue; }
                 p.y = gy;
                 var toSpawn = sp - p; toSpawn.y = 0;
                 var rot = Quaternion.LookRotation(toSpawn.sqrMagnitude > 1e-4f ? toSpawn.normalized : kioskFwd, Vector3.up);
@@ -918,14 +971,14 @@ namespace Friendly45Range
                 float ang = Vector3.Angle(down, dir);
                 if (!(clear && ang > ForwardCone && dir.magnitude < maxDist))
                 {
-                    Plugin.Log.LogInfo($"[Friendly45] Vendo candidate {p}: rejected ({(clear ? "" : "too close to a prop; ")}{(ang > ForwardCone ? "" : $"{ang:F0} degrees from downrange; ")}{(dir.magnitude < maxDist ? "" : $"{dir.magnitude:F1} m from the spawn")})");
+                    Plugin.Log.LogInfo($"[F45] Vendo candidate {p}: rejected ({(clear ? "" : "too close to a prop; ")}{(ang > ForwardCone ? "" : $"{ang:F0} degrees from downrange; ")}{(dir.magnitude < maxDist ? "" : $"{dir.magnitude:F1} m from the spawn")})");
                     continue;
                 }
                 {
                     var rb = vendo.GetComponent<Rigidbody>();
                     if (rb != null) { rb.position = p; rb.rotation = rot; }
                     VendoPlacement = $"{Vector3.Distance(p, start):F2} m from the kiosk spot, {dir.magnitude:F1} m from the spawn at {ang:F0} degrees from downrange, facing the spawn";
-                    Plugin.Log.LogInfo("[Friendly45] Vendo placed " + VendoPlacement);
+                    Plugin.Log.LogInfo("[F45] Vendo placed " + VendoPlacement);
                     PlacedVendo = vendo; MoveLampToVendo();
                     return;
                 }
@@ -933,7 +986,7 @@ namespace Friendly45Range
             vendo.position = start;
             PlacedVendo = vendo; MoveLampToVendo();
             VendoPlacement = "no clear spot found; left at the kiosk spot";
-            Plugin.Log.LogWarning("[Friendly45] Vendo: " + VendoPlacement);
+            Plugin.Log.LogWarning("[F45] Vendo: " + VendoPlacement);
         }
 
         void PlaceVendo(SceneData data)
@@ -945,7 +998,7 @@ namespace Friendly45Range
                 var v = FindAnyObjectByType<Footlong.Vendo>();
                 t = v != null ? v.transform : null;
             }
-            if (t == null) { Plugin.Log.LogWarning("[Friendly45] no Vendo in the borrowed scene"); return; }
+            if (t == null) { Plugin.Log.LogWarning("[F45] no Vendo in the borrowed scene"); return; }
             var k = data.points.kiosk;
             if (k == null) return;
             KioskPos = Env.V3(k.pos);
@@ -968,13 +1021,14 @@ namespace Friendly45Range
             Vendo = t.gameObject;
             // the Vendo is bigger than H3VR's kiosk: slide it sideways (its facing kept) until H3VR's folding tables and
             // what lies on them are clear, with walking room
-            try { PlaceVendoClear(data, t, fwd); pos = t.position; fwd = t.forward; fwd.y = 0; fwd.Normalize(); } catch (Exception e) { Plugin.Log.LogWarning("[Friendly45] Vendo clearance: " + e.Message); }
+            try { PlaceVendoClear(data, t, fwd); pos = t.position; fwd = t.forward; fwd.y = 0; fwd.Normalize(); } catch (Exception e) { Plugin.Log.LogWarning("[F45] Vendo clearance: " + e.Message); }
             // H3VR's night light hung over its item kiosk (2.2 m up, 0.8 m behind the kiosk's front, aimed forward and
             // down at the table). The Vendo is deeper than the kiosk and would hide it: move such a light to just in
             // front of the Vendo's face, keeping its height, aim, range, and color.
             foreach (var l in SceneLights)
             {
                 if (l == null || l.type == LightType.Directional) continue;
+                if (l == VendoLamp && lampMoved) continue;      // 4.2: already hung at its place on the Vendo (LampFromVendo)
                 var d = l.transform.position - pos;
                 float along = Vector3.Dot(new Vector3(d.x, 0, d.z), fwd);
                 float lateral = (new Vector3(d.x, 0, d.z) - fwd * along).magnitude;
@@ -1038,15 +1092,15 @@ namespace Friendly45Range
             var list = data.bodies.Where(b => (b.mask & Mask) != 0).ToList();
             BuildSet(levelSet, list, null, bodyRoot, bin, () =>
             {
-                try { BuildBin(data); } catch (Exception e) { Plugin.Log.LogError("[Friendly45] trash bin: " + e); Stats.Errors++; }
+                try { BuildBin(data); } catch (Exception e) { Plugin.Log.LogError("[F45] trash bin: " + e); Stats.Errors++; }
             });
             foreach (var kv in bodies) BodiesByPath[kv.Key] = kv.Value;
             foreach (var kv in bodyTransforms) BodyTransforms[kv.Key] = kv.Value;
             Stats.Shatterables = Shatters.Count;
             Stats.SodaCans = SodaCans.Count;
             Stats.Grabbables = Grabbables.Count;
-            try { F45Grips.Setup(this, data, bin); } catch (Exception e) { Plugin.Log.LogError("[Friendly45] grips: " + e); Stats.Errors++; }
-            try { BuildFlinger(data); } catch (Exception e) { Plugin.Log.LogError("[Friendly45] clay thrower: " + e); Stats.Errors++; }
+            try { F45Grips.Setup(this, data, bin); } catch (Exception e) { Plugin.Log.LogError("[F45] grips: " + e); Stats.Errors++; }
+            try { BuildFlinger(data); } catch (Exception e) { Plugin.Log.LogError("[F45] clay thrower: " + e); Stats.Errors++; }
         }
 
         /// <summary>bodies (with their renderers, colliders, rigidbodies), then H3VR's breakables and grabbing for them,
@@ -1138,8 +1192,8 @@ namespace Friendly45Range
                 }
             }
             // vault props: H3VR's breakables, grabbing, and the trash bin (src/Breakables.cs, Grab.cs, Bin.cs)
-            try { BuildBreakables(s); } catch (Exception e) { Plugin.Log.LogError("[Friendly45] breakables: " + e); if (s.Level) Stats.Errors++; }
-            try { BuildGrabbing(s, list); } catch (Exception e) { Plugin.Log.LogError("[Friendly45] grabbing: " + e); if (s.Level) Stats.Errors++; }
+            try { BuildBreakables(s); } catch (Exception e) { Plugin.Log.LogError("[F45] breakables: " + e); if (s.Level) Stats.Errors++; }
+            try { BuildGrabbing(s, list); } catch (Exception e) { Plugin.Log.LogError("[F45] grabbing: " + e); if (s.Level) Stats.Errors++; }
             beforeShardsOff?.Invoke();
             // shards wait switched off (as in H3VR's prefabs) inside the object they come from, and follow it
             foreach (var b in list)
@@ -1344,7 +1398,7 @@ namespace Friendly45Range
             if (Plugin.CfgAmbience.Value != "H3VR" || data.ambience == null || string.IsNullOrEmpty(data.ambience.file)) return;
             if (!files.TryGetValue(data.ambience.file, out var wav)) return;
             var clip = Track(Wav.ToClip(wav, "F45 " + data.ambience.clip));
-            if (clip == null) { Plugin.Log.LogWarning("[Friendly45] ambience: the WAV could not be read"); return; }
+            if (clip == null) { Plugin.Log.LogWarning("[F45] ambience: the WAV could not be read"); return; }
             var go = new GameObject("F45 Ambience");
             go.transform.SetParent(root, false);
             var src = go.AddComponent<AudioSource>();

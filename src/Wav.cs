@@ -2,7 +2,7 @@
 using System;
 using UnityEngine;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     internal static class Wav
     {

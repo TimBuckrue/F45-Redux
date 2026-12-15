@@ -5,7 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     internal static class CacheFiles
     {

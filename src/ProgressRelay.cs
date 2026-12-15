@@ -10,7 +10,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     internal sealed class ProgressRelay
     {

@@ -1,4 +1,4 @@
-// Friendly 45 Range: H3VR's clay thrower (FistVR.ThingFlinger), with its own control panel.
+// F45-Redux: H3VR's clay thrower (FistVR.ThingFlinger), with its own control panel.
 //   F45Flinger      ThingFlinger's rules, re-run as H3VR's code has them: the barrel swings to the chosen elevation at
 //                   90 degrees a second; SCAN OBJECT takes the first physical object in the scanning bed (H3VR:
 //                   Physics.OverlapBox(ScanningBed, localScale / 2), triggers included); START waits Random(5, 10) s,
@@ -28,7 +28,7 @@ using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using UnityEngine.XR.Interaction.Toolkit.UI;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     /// <summary>marks a vault prop's body (and each thrown copy): which cache prop it is made from</summary>
     public class F45Prop : MonoBehaviour
@@ -99,12 +99,20 @@ namespace Friendly45Range
 
         void DelayedInstantStart() => BeginProgram(0.1f);
 
-        void Start() { Current = this; UpdateButtonDisplay(); }
+        /// <summary>4.2: a Thing Flinger spawned from the Vendo (VendoFlinger.cs), not the level's own thrower</summary>
+        internal bool FromVendo;
+
+        void Start()
+        {
+            if (!FromVendo) Current = this;
+            UpdateButtonDisplay();
+        }
 
         void OnDestroy()
         {
             ClearTargets();
             if (Current == this) Current = null;
+            if (FromVendo) VendoFlinger.Live.Remove(this);
         }
 
         // ---------------------------------------------------------------------------------------------- the panel
@@ -126,7 +134,7 @@ namespace Friendly45Range
                 case "Button_SetProgramLength": ProgramLengthIdx = arg; Beep(0); break;
                 case "Button_SetWaveSize": WaveSizeIdx = arg; Beep(0); break;
                 case "Button_SetTimeBetweenWaves": TimeBetweenIdx = arg; Beep(0); break;
-                default: Plugin.Log.LogWarning("[Friendly45] clay thrower: unknown button call " + method); break;
+                default: Plugin.Log.LogWarning("[F45] clay thrower: unknown button call " + method); break;
             }
         }
 
@@ -315,6 +323,7 @@ namespace Friendly45Range
             {
                 var rb = c.attachedRigidbody;
                 if (rb == null || rb == RB) continue;
+                if (rb.GetComponent<F45Flinger>() != null) continue;      // 4.2: another thrower is never scanned (it was a prop, then skipped)
                 var prop = rb.GetComponent<F45Prop>();
                 if (prop != null && prop.GetComponent<F45Flinger>() == null)
                 {
@@ -459,20 +468,27 @@ namespace Friendly45Range
         }
 
         /// <summary>a fresh copy of one of this level's props (its root body and shard bodies, as the level builds them),
-        /// at a pose; kinematic locks off (H3VR's ThingFlinger). Null when the prop is not in this level.</summary>
-        internal GameObject SpawnPropCopy(string rootPath, Vector3 pos, Quaternion rot, out List<GameObject> objects)
+        /// at a pose; kinematic locks off (H3VR's ThingFlinger). Null when the prop is not in this level. 4.2: the Thing
+        /// Flinger from the Vendo is made the same way, under its own parent and with its locks as H3VR has them.</summary>
+        internal GameObject SpawnPropCopy(string rootPath, Vector3 pos, Quaternion rot, out List<GameObject> objects, Transform parent = null, bool unlocked = true)
         {
             objects = new List<GameObject>();
+            var s = SpawnPropSet(rootPath, pos, rot, parent, unlocked, objects);
+            return s != null && s.Transforms.TryGetValue(rootPath, out var t) && t != null ? t.gameObject : null;
+        }
+
+        BodySet SpawnPropSet(string rootPath, Vector3 pos, Quaternion rot, Transform parent, bool unlocked, List<GameObject> objects)
+        {
             var data = Plugin.Scene;
             var list = data.bodies.Where(b => (b.mask & Mask) != 0 && b.path != null && (b.path == rootPath || b.path.StartsWith(rootPath + "/", StringComparison.Ordinal))).ToList();
             var root = list.FirstOrDefault(b => b.path == rootPath);
             if (root == null) return null;
             var r0p = Env.V3(root.pos); var r0q = Env.Q(root.rot);
             var delta = rot * Quaternion.Inverse(r0q);
-            var s = new BodySet { Unlocked = true };
-            BuildSet(s, list, b => (pos + delta * (Env.V3(b.pos) - r0p), delta * Env.Q(b.rot)), ThrownRoot, null);
-            foreach (var kv in s.Transforms) if (kv.Value != null) objects.Add(kv.Value.gameObject);
-            return s.Transforms.TryGetValue(rootPath, out var t) ? t.gameObject : null;
+            var s = new BodySet { Unlocked = unlocked };
+            BuildSet(s, list, b => (pos + delta * (Env.V3(b.pos) - r0p), delta * Env.Q(b.rot)), parent != null ? parent : ThrownRoot, null);
+            foreach (var kv in s.Transforms) if (kv.Value != null) objects?.Add(kv.Value.gameObject);
+            return s.Transforms.ContainsKey(rootPath) ? s : null;
         }
 
         /// <summary>the clay thrower: barrel pivot, muzzle, scanning bed, its panel, and H3VR's state from the vault flags</summary>
@@ -482,13 +498,24 @@ namespace Friendly45Range
             if (info == null) { FlingerNotes = "no clay thrower data in the cache"; return; }
             var prop = data.props?.FirstOrDefault(p => p.id == "ThingFlinger" && (p.mask & Mask) != 0);
             if (prop == null || !bodyTransforms.TryGetValue(prop.path, out var body)) { FlingerNotes = "no clay thrower in this level"; return; }
+            var f = AttachFlinger(body, bodies.TryGetValue(prop.path, out var rb) ? rb : null, prop.path, NodeObjects, info, false, out int moved);
+            f.ConfigureFromFlags(prop.flags);
+            Flinger = f;
+            FlingerNotes = $"barrel parts moved to the pivot: {moved}; panel: {FlingerPanel.Notes}";
+            Plugin.Log.LogInfo("[F45] clay thrower: " + FlingerNotes);
+        }
+
+        /// <summary>H3VR's ThingFlinger on a built thrower body (the level's, or 4.2's from the Vendo): barrel pivot, muzzle,
+        /// scanning bed, panel sound point, and the panel</summary>
+        F45Flinger AttachFlinger(Transform body, Rigidbody rb, string path, Dictionary<string, List<(string node, GameObject go, Collider col)>> nodes, FlingerInfo info, bool fromVendo, out int moved)
+        {
             var f = body.gameObject.AddComponent<F45Flinger>();
-            f.Info = info; f.B = this;
-            f.RB = bodies.TryGetValue(prop.path, out var rb) ? rb : null;
+            f.Info = info; f.B = this; f.FromVendo = fromVendo;
+            f.RB = rb;
             // the barrel: its renderer and collider (built in the body's space) go under a pivot at H3VR's barrel transform
             var pivot = LevelBuilder.PoseChild(body, "F45 barrel", info.barrel.pose);
-            int moved = 0;
-            if (NodeObjects.TryGetValue(prop.path, out var objs))
+            moved = 0;
+            if (nodes.TryGetValue(path, out var objs))
                 foreach (var (node, go, col) in objs)
                     if (go != null && Under(node, info.barrel.node)) { go.transform.SetParent(pivot, true); moved++; }
             f.Barrel = pivot;
@@ -496,12 +523,12 @@ namespace Friendly45Range
             f.ScanBed = LevelBuilder.PoseChild(body, "F45 scanning bed", info.scan.pose);
             f.PanelSound = LevelBuilder.PoseChild(body, "F45 panel sound", info.panelSound.pose);
             try { FlingerPanel.Build(this, f, body, info); }
-            catch (Exception e) { Plugin.Log.LogError("[Friendly45] clay thrower panel: " + e); Stats.Errors++; }
-            f.ConfigureFromFlags(prop.flags);
-            Flinger = f;
-            FlingerNotes = $"barrel parts moved to the pivot: {moved}; panel: {FlingerPanel.Notes}";
-            Plugin.Log.LogInfo("[Friendly45] clay thrower: " + FlingerNotes);
+            catch (Exception e) { Plugin.Log.LogError("[F45] clay thrower panel: " + e); Stats.Errors++; }
+            return f;
         }
+
+        /// <summary>4.2: the panel's fonts, made once per level (or kit) and shared by every thrower in it</summary>
+        internal TMP_FontAsset[] PanelFonts;
     }
 
     /// <summary>H3VR's panel rebuilt as an H3VR2 world-space UI: Canvas + GraphicRaycaster + XRI's
@@ -532,7 +559,8 @@ namespace Friendly45Range
                 }
             }
             catch (Exception e) { notes.Add("no hover sound (" + e.Message + ")"); }
-            var fonts = Fonts(b, info, notes);
+            if (b.PanelFonts == null) b.PanelFonts = Fonts(b, info, notes);
+            var fonts = b.PanelFonts;
             // sprites
             var sprites = new Sprite[info.sprites?.Count ?? 0];
             for (int i = 0; i < sprites.Length; i++)

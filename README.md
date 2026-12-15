@@ -1,7 +1,9 @@
-# Friendly 45 Range for RETUBED
+# F45-Redux
 
 This mod brings two levels of the first game, H3VR, to H3VR2's sandbox in RETUBED. They are **Friendly 45 Range** by
 day and **Spooky 45 Range** by night. Both appear in the Hub's sandbox panel next to the game's own levels.
+
+It also adds H3VR's clay thrower, the **Thing Flinger**, to the Vendo's targets in every sandbox level.
 
 <p align="center">
   <img src="docs/media/friendly45-comparison.webp" alt="The Friendly 45 Range in H3VR and in this mod, compared" width="720">
@@ -18,9 +20,12 @@ on your PC. They are H3VR's content, so do not share them.
 
 ## Install
 
-1. Download the `.zip` file from the latest release.
+1. Download the `.zip` file from the [latest release](https://github.com/TimBuckrue/F45-Redux/releases/latest).
 2. Open RETUBED's Mods page. Drop the zip on it, or press **Install...** and choose it.
 3. Press **Play**.
+
+Up to version 4.1 this mod was called Friendly 45 Range. If you have it, remove Friendly 45 Range on the Mods page.
+F45-Redux stays off while it is there. Your settings and the converted levels carry over by themselves.
 
 ## The first start
 
@@ -28,7 +33,7 @@ The mod looks for H3VR and converts the two levels from it. This takes about two
 only once. The game keeps starting while it works. The BepInEx console and `LogOutput.log` show each step and the
 progress.
 
-When it is done, the log says `Friendly 45 is ready`. The levels are then in the Hub's sandbox panel. Later starts
+When it is done, the log says `F45-Redux is ready`. The levels are then in the Hub's sandbox panel. Later starts
 skip this step.
 
 If something is missing, the log has one error line that says what to do. The game then runs without the mod.
@@ -40,18 +45,18 @@ H3VR2's Vendo, which stands where the kiosk stood. Leave a level with **Return T
 
 ## Settings
 
-The settings are in `<RETUBED>\recompdata\mods\BepInEx\config\retubed.mods.friendly45range.cfg`. Change them with the
-game closed. RETUBED releases with plugin settings on the Mods page can change them there too. The four settings in
-the Friendly 45 Settings section are also on a **Friendly 45** page in the game's Configure app.
+The settings are in `<RETUBED>\recompdata\mods\BepInEx\config\retubed.mods.f45redux.cfg`. Change them with the
+game closed. RETUBED releases with plugin settings on the Mods page can change them there too. The three settings in
+the F45-Redux Settings section are also on an **F45-Redux** page in the game's Configure app. Texture quality
+follows RETUBED's own Texture Quality setting.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | General.H3VRPath | (empty) | H3VR's folder. Set it if the mod does not find H3VR through Steam. |
-| General.CachePath | (empty) | Where the converted levels are kept. Empty means `BepInEx\cache\Friendly45Range`. |
-| Friendly 45 Settings.ShadowQuality | High | Ultra, High, Medium, or Turbo Potato, as H3VR names them. Turbo Potato has no shadows. |
-| Friendly 45 Settings.TextureQuality | Full Res | Full Res, Half Res, Quarter Res, or Eighth Res, for this mod's textures only. |
-| Friendly 45 Settings.AmbientOcclusion | false | H3VR's "SSAO (CRAZY EXPENSIVE)" by day. |
-| Friendly 45 Settings.PostProcessing | H3VR | `H3VR` uses H3VR's color grading and bloom. `H3VR2` uses the game's own picture. |
+| General.CachePath | (empty) | Where the converted levels are kept. Empty means `BepInEx\cache\F45Redux`. |
+| F45-Redux Settings.ShadowQuality | High | Ultra, High, Medium, or Turbo Potato, as H3VR names them. Turbo Potato has no shadows. |
+| F45-Redux Settings.AmbientOcclusion | false | H3VR's "SSAO (CRAZY EXPENSIVE)" by day. |
+| F45-Redux Settings.PostProcessing | H3VR | `H3VR` uses H3VR's color grading and bloom. `H3VR2` uses the game's own picture. |
 | Graphics.LodMode | Full | `Full` uses H3VR's levels of detail for trees. `Lod0` always uses the most detailed models. |
 | Graphics.LodDistanceScale | 1 | Above 1 keeps detailed trees further out. |
 | Graphics.DrawDistance | 3000 | How far you can see, in meters. The scenery reaches 2.5 km. |
@@ -76,18 +81,20 @@ A change made in the Configure app while you are in a level takes effect at once
 ## Troubleshooting
 
 - **The levels do not appear.** Open `<RETUBED>\recompdata\mods\BepInEx\LogOutput.log` and look for the error line
-  from Friendly 45 Range. It says what is wrong.
+  from F45-Redux. It says what is wrong.
+- **The log says F45-Redux is off for now and names Friendly 45 Range.** That is this mod's old version. Remove
+  it on the Mods page, then start the game again.
 - **H3VR was not found.** Set General.H3VRPath to the folder with `h3vr.exe` in it.
-- **The conversion failed.** The details are in `BepInEx\cache\Friendly45Range.extract_log.txt`. Let Steam verify
+- **The conversion failed.** The details are in `BepInEx\cache\F45Redux.extract_log.txt`. Let Steam verify
   H3VR's files, then start the game again.
-- **To convert the levels again,** close the game and delete the `BepInEx\cache\Friendly45Range` folder.
+- **To convert the levels again,** close the game and delete the `BepInEx\cache\F45Redux` folder.
 - **H3VR was updated.** The log warns when your H3VR is not the build the mod was made for. The levels are still
   converted. Report anything that looks wrong.
 - **Shadow Quality and Ambient Occlusion are grayed out.** Your graphics card cannot run the mod's shaders. The log
   says why on the line with `shader bundle:`.
 - **The level loads and sends you back to the Hub.** The log has a line with `building the level failed at`. Please
   report it with the log.
-- **To remove the mod,** remove it on the Mods page. Then delete `BepInEx\cache\Friendly45Range` to free its space.
+- **To remove the mod,** remove it on the Mods page. Then delete `BepInEx\cache\F45Redux` to free its space.
   Your saves are untouched.
 
 ## How props sit in the hand

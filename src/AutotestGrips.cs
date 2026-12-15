@@ -13,7 +13,7 @@ using System.IO;
 using System.Linq;
 using UnityEngine;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     /// <summary>self-test only: keeps an untracked controller where the test put it (written early in the physics step,
     /// the frame, and before rendering, after the device's empty pose would have been applied)</summary>
@@ -431,7 +431,7 @@ namespace Friendly45Range
                     }
                     Check("the grips are the built-in values (the user's tuned grips)", same && n > 0, sb.ToString());
                     // no settings file is written; one left by an older version stays as it was (never read)
-                    string old = Path.Combine(Plugin.PluginDir ?? ".", "Friendly45Range.grips.json");
+                    string old = Path.Combine(Plugin.PluginDir ?? ".", "Friendly45Range.grips.json");   // the file of 3.1 and earlier, under the old name
                     bool exists = File.Exists(old);
                     var started = System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime();
                     bool untouched = !exists || File.GetLastWriteTimeUtc(old) < started;

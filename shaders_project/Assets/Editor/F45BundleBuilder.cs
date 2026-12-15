@@ -1,4 +1,6 @@
-// Friendly 45 Range: builds the mod's own shader bundle (friendly45_shaders.bundle) in batch mode.
+// F45-Redux: builds the mod's own shader bundle (f45redux_shaders.bundle) in batch mode. The namespace, the folder
+// Assets/Friendly45, and the shader names (Hidden/Friendly45/*) keep the mod's old name: the plugin finds the shaders by
+// those names. Before 4.2 the bundle file was friendly45_shaders.bundle, and only the file's name changed.
 //
 //   "<Unity 6000.3.3f1>\Editor\Unity.exe" -batchmode -nographics -quit -buildTarget Win64
 //       -projectPath "<MOD>\shaders_project" -executeMethod Friendly45.EditorTools.F45BundleBuilder.Build
@@ -11,8 +13,8 @@
 //      combination the plugin uses (the same list as the shaders' multi_compile lines), and collects every error and
 //      warning (ShaderUtil.GetShaderMessages and each variant's own compiler messages).
 //   3. Builds the AssetBundle (all variants of multi_compile keywords are always kept; nothing is stripped by use).
-//   4. Copies the bundle next to the plugin (MOD\build\friendly45_shaders.bundle) and writes a report
-//      (MOD\build\friendly45_shaders_report.txt and BundleBuild\friendly45_shaders_report.txt).
+//   4. Copies the bundle next to the plugin (MOD\build\f45redux_shaders.bundle) and writes a report
+//      (MOD\build\f45redux_shaders_report.txt and BundleBuild\f45redux_shaders_report.txt).
 //   Exit code 0 only when every shader compiled without errors and the bundle was built; otherwise 1.
 using System;
 using System.Collections.Generic;
@@ -30,7 +32,7 @@ namespace Friendly45.EditorTools
     public static class F45BundleBuilder
     {
         const string ShaderFolder = "Assets/Friendly45/Shaders";
-        const string BundleName = "friendly45_shaders.bundle";
+        const string BundleName = "f45redux_shaders.bundle";
         const string WantedUnity = "6000.3.3f1";
 
         // the shaders the plugin loads, and the keyword sets it uses with each (must match the multi_compile lines)
@@ -86,7 +88,7 @@ namespace Friendly45.EditorTools
             try
             {
                 Directory.CreateDirectory(outDir);
-                report.AppendLine("Friendly 45 Range shader bundle report");
+                report.AppendLine("F45-Redux shader bundle report");
                 report.AppendLine($"made {DateTime.Now:yyyy-MM-dd HH:mm:ss} by Unity {Application.unityVersion} ({(Application.unityVersion == WantedUnity ? "the game's version" : "WARNING: the game uses " + WantedUnity)})");
                 if (Application.unityVersion != WantedUnity) warnings++;
 
@@ -232,8 +234,8 @@ namespace Friendly45.EditorTools
             report.AppendLine();
             report.AppendLine($"RESULT: {(errors == 0 ? "OK" : "FAILED")}, {errors} error(s), {warnings} warning(s)");
             string text = report.ToString();
-            try { File.WriteAllText(Path.Combine(outDir, "friendly45_shaders_report.txt"), text); } catch (Exception) { }
-            try { Directory.CreateDirectory(modBuild); File.WriteAllText(Path.Combine(modBuild, "friendly45_shaders_report.txt"), text); } catch (Exception) { }
+            try { File.WriteAllText(Path.Combine(outDir, "f45redux_shaders_report.txt"), text); } catch (Exception) { }
+            try { Directory.CreateDirectory(modBuild); File.WriteAllText(Path.Combine(modBuild, "f45redux_shaders_report.txt"), text); } catch (Exception) { }
             Debug.Log("[F45BundleBuilder]\n" + text);
             EditorApplication.Exit(errors == 0 ? 0 : 1);
         }

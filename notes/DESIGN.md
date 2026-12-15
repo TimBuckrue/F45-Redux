@@ -1,4 +1,7 @@
-# Friendly 45 Range for RETUBED: design notes
+# F45-Redux for RETUBED: design notes
+
+Up to 4.1 the mod was called Friendly 45 Range. The revisions below keep the names of their time. See Revision 4.2,
+"The name".
 
 Status: extractor, cache, plugin, offline tests done; **never run in the game** (by rule). Read "What to look at first"
 before the first real run.
@@ -9,20 +12,21 @@ before the first real run.
 | --- | --- |
 | `src\*.cs` | the BepInEx 5 plugin (30 files; 3.1 added `Shading.cs`, `PostFx.cs`, `AutotestShading.cs`; 3.2 `AutotestGripChoice.cs`; 3.3 `AutotestNight.cs`) |
 | `shaders_project\` | 3.1: a minimal Unity 6000.3.3f1 project (plain files) that builds the mod's own shader bundle in batch mode; see Revision 3.1 |
-| `tools\extract_friendly45.py` | the extractor (CLI); library in `tools\f45x\` |
+| `tools\extract_f45.py` | the extractor (CLI); library in `tools\f45x\` |
 | `tools\build.py` | compiles the plugin with RETUBED's bundled Roslyn against a game's Managed folder and BepInEx |
-| `tools\install.py` | developers: copies a build into `<RETUBED>\recompdata\mods\BepInEx\plugins\Friendly45Range`, moves a 3.x cache (4.0) |
-| `tools\package.py` | 4.0: the players' zip, `dist\TimBuckrue-Friendly_45_Range-<version>.zip`, from the release build |
+| `tools\install.py` | developers: copies a build into `<RETUBED>\recompdata\mods\BepInEx\plugins\F45Redux`, moves an old cache (4.0, 4.2) |
+| `tools\package.py` | 4.0: the players' zip, `dist\H3VR2-F45_Redux-<version>.zip`, from the release build |
 | `src\FirstRun.cs`, `src\CacheStore.cs`, `src\Converter.cs`, `src\ProgressRelay.cs` | 4.0: the first start (see Revision 4.0) |
+| `src\Rename.cs` | 4.2: what carries over from the old name (see Revision 4.2) |
 | `tools\tests\` | 4.0: tests without the game (finding H3VR, cache states, the first start outside Unity, the zip) |
-| `build\Friendly45Range.dll` | the compiled plugin; `build\friendly45_shaders.bundle` and its report once the lead has built it |
+| `build\F45Redux.dll` | the compiled plugin; `build\f45redux_shaders.bundle` and its report once the lead has built it |
 | `test\CacheTest.cs`, `test\run_cache_test.py` | the plugin's cache-reading code run over a real cache on .NET, outside Unity |
 | `cache\` | extracted H3VR content (this PC only; never distribute); `cache\previews\` offline images |
 | `notes\analysis\` | the scripts and dumps used to establish the facts below (dev only; contain H3VR/H3VR2 object names) |
 
-Distributable (4.0: the zip `tools\package.py` makes): the release build of `Friendly45Range.dll`,
-`friendly45_shaders.bundle` (3.1: the mod's own compiled shaders, no H3VR or Unity shader source),
-`tools\extract_friendly45.py` and `tools\f45x\*.py` (no content), `README.md`, and a `manifest.json`. The only authored
+Distributable (4.0: the zip `tools\package.py` makes): the release build of `F45Redux.dll`,
+`f45redux_shaders.bundle` (3.1: the mod's own compiled shaders, no H3VR or Unity shader source),
+`tools\extract_f45.py` and `tools\f45x\*.py` (no content), `README.md`, and a `manifest.json`. The only authored
 "recipe" data shipped is in code: the PMat -> SurfaceMaterialDef table and name-based surface guesses
 (`tools\f45x\extract.py`), the Footlong Standard keyword sets and render-state floats (`src\Materials.cs`), the list of
 Indoor Range objects to switch off (`src\LevelBuilder.cs`), and the build hashes (`tools\f45x\source.py`). Every
@@ -36,7 +40,7 @@ coordinate, texture, mesh, color, and text is computed from the player's install
   up, and after any re-init) the plugin creates two `SceneDef`s and adds them by reflection to the private
   `ReferencableAssetsByType` (listing) and `ReferencableAssetsByExtRef` (so `ExternalReference<SceneDef>`s resolve: the
   grinder passes one). RefIds `extref://friendly45.retubed/Scene/Friendly45_Day|Night` (module names need a dot).
-- Each def has its **own** scene guid (MD5 of the plugin id + variant) mapped in the private `AssetsByGuid` to the
+- Each def has its **own** scene guid (MD5 of the plugin id of 1.0 to 4.1 + variant, kept in 4.2) mapped in the private `AssetsByGuid` to the
   **same** `AssetLoadData` as the Indoor Range (`9970b863...`). `LoadSceneBundleAsync`/`ReleaseSceneBundle` therefore
   load and ref-count the Indoor Range bundle exactly as for the game's own level, while the vault's scene panel, which
   compares guids (VaultSceneLoadPanel), keeps scene saves of these levels apart from the Indoor Range's.
@@ -2562,3 +2566,165 @@ Each step is a `say` line. `-f45-no-steam` on the game's command line skips Stea
 - A full first start outside the game (`ConvertTest.cs`, the plugin's own classes) on RETUBED 0.2.13's Python over a
   migrated old cache: 1 min 21 s on the RTX 5090 desktop, 39 progress lines, 821 MB, no leftovers. The next start
   takes the cache at once.
+
+## Revision 4.1 (plugin 4.1.0, extractor and cache unchanged, shader bundle unchanged)
+
+### Texture Quality is RETUBED's
+
+RETUBED 0.2.13 added Texture Quality (Eighth Res to Full Res) to its own Recomp Graphics page, and from 0.2.14 every
+install has it. It moves the offset of one texture mipmap limit group, `RecompWorld`, and never the global limit. The
+mod's own Texture Quality row and its config entry are gone. The orphaned-entry clean-up of 3.8 drops the entry from a
+player's file with its one log line. The mod's own mip skipping (`Assets.UsableSkip`) is gone too.
+
+- `src\WorldTextures.cs`: at start, `TextureMipmapLimitGroups.HasGroup("RecompWorld")`, with one log line either way.
+  A world texture is made with `new Texture2D(w, h, format, mips, linear, false, new MipmapLimitDescriptor(true,
+  "RecompWorld"))` (Unity 6000.3, checked by compiling against the game's assemblies). Without the group, or when Unity
+  throws on it, every texture is made as before, at full resolution, with one log line.
+- World textures, by RETUBED's own rule (`recomp\player\mipgroups.py`): a material of the level uses it, it has more
+  than one mip, its largest side is over 256 px, its name does not say reticle, noise, or lut, and it is not a sprite
+  atlas. With the 3.8 cache: 137 of 146. Kept at full size: the thrower panel's 9-slice atlas and its two logo buttons,
+  the four particle textures (`smokey` and three small ones), and `SimpleTown`, which has one mip.
+- Unity re-uploads a script-made texture when its limit changes only while the texture keeps a readable CPU copy (the
+  `Texture2D` constructor's documentation), which would be about 515 MB more memory here. The level's textures stay not
+  readable, as before. `LevelBuilder.Update` reads the group's offset twice a second and, when it changed, makes the
+  137 world textures again from the cache, each uploaded at the new limit, and points the level's materials at them
+  (3.0's rebuild, now for the world textures only). The protected ones are never replaced.
+- At Full Res (offset 0) the textures are the same as 4.0's: the same data, the same size, the same sampler settings.
+
+What changes against 3.8's own row, step by step (the level's own texture memory, computed from the cache):
+
+| Step | 3.8's row (every texture) | 4.1 (world textures + kept) |
+| --- | --- | --- |
+| Full Res | 491 MB | 486 + 5 = 491 MB |
+| Half Res | 123 MB | 122 + 5 = 126 MB |
+| Quarter Res | 31 MB | 30 + 5 = 35 MB |
+| Eighth Res | 8 MB | 8 + 5 = 13 MB |
+
+The world surfaces look as they did at each step. 3.8's row also halved the panel's atlas and buttons. The panel's
+sprites are cut from them in full-size pixels (the largest is 655 x 653 in a 1024 atlas), so below Full Res, by the
+code, they fell outside the halved atlas, and after a change in the level they pointed at destroyed textures. 4.1
+keeps them sharp. The particle sheets were halved by the old row and keep their size now.
+
+### Self-test
+
+- The settings-name check and the page check drop the texture row (three rows). A bound `TextureQuality` entry fails.
+- Texture Quality is driven through the group, offset 0 to 3 on its start value, as RETUBED does it. RETUBED writes the
+  group every frame while the player's own setting is not Full Res, so the test drives it only from Full Res and logs
+  why otherwise. Each step: the close view as before (a real step), and a check that the world textures' uploaded size
+  (from `Texture.activeMipmapLimit`) is 0.15 to 0.35 of the step before, that the largest protected texture is the same
+  object at the same size with limit 0, and that the start offset comes back. Unity's own count
+  (`Profiler.GetRuntimeMemorySizeLong`) is logged beside it.
+- The game-state check includes the group's offset (the mod never writes it).
+- The benchmark's `tex_*` rows set the group, and are left out with a log line when it cannot be driven.
+- Two checks predating 4.1 expected the Surface shadow normals, which stopped being the default in 3.8.10. They now set
+  `Graphics.ShadowNormals = Surface` for their two pictures and put the value back. The lamp check expected H3VR's
+  height and aim. Since 3.8.14 the lamp hangs from the Vendo (`LevelBuilder.LampFromVendo`, `LampAimFromVendo`), and the
+  check compares with those, keeping H3VR's type, range, cone, color, and brightness.
+
+## Revision 4.2 (plugin 4.2.0, extractor and cache unchanged: no re-extract; shader bundle unchanged, its file renamed)
+
+### The Thing Flinger in the Vendo (`src\VendoFlinger.cs`, `src\AutotestVendo.cs`)
+
+"Thing Flinger" is the DisplayName of H3VR's `ThingFlinger` FVRObject (cache `props[].displayName`), the same object as
+the clay thrower the levels already rebuild (2.8). The cache holds everything it needs (its body, meshes, materials,
+textures, panel, fonts, sounds) and the small clay pigeon (body, shards, breakables, effects, sounds), so the extractor
+is unchanged and nobody converts again. H3VR's own spawner icon is not used: the Vendo draws its items differently.
+
+- **Listing.** H3VR2's Vendo lists `ItemSpawnerDef` properties of `ItemDef`s by `ItemSpawnerFolder` (ItemDb, built on
+  `ContentLoadManager.InitializationComplete`; `ItemSpawnerFolderProvider.Initialize` reads it when the Vendo's app first
+  opens). `Registration.Register` now also calls `VendoFlinger.Register`: a runtime `ItemDef`
+  (`extref://friendly45.retubed/Item/ThingFlinger`, 5 kg, the thrower's mesh bounds) with an `ItemSpawnerDef` ("Thing
+  Flinger", Misc, folder `Props/Target`, the folder of the game's Target Stand Plate Rack; `Props` if that folder is
+  missing). Its prefab, icon, and sprite are empty `InternalReference`s (the game cannot make one at runtime; an empty
+  one reads as "none"). ItemDb is rebuilt (`RegenerateDb`, by reflection) when it was built before this ran. Only after
+  `Plugin.Activate`, so with no H3VR or no cache the entry never appears. In the Hub and other resource modes the Vendo
+  shows it only when unlocked, which it never is (`ShouldItemBeVisible`), so it is a sandbox entry.
+- **Spawning.** Harmony prefixes on `Items.SpawnItemAsync` and `Items.SpawnItem` answer this ItemDef only: the async one
+  returns an `AwaitableCompletionSource<GameObject>` that completes when the thrower is built. In this mod's levels the
+  level's builder makes it. Elsewhere a `LevelBuilder` in kit mode (`KitMode`, not `Current`; `LevelBuilder.Active` is
+  `Current ?? Kit`) is put in the active scene and loads only the thrower's and the small clay pigeon's parts: 11 textures
+  (30 MB, read on a worker thread), 3 materials, 28 meshes read one by one from `meshes.bin`, 8 sounds, 3 effects, and
+  the grips for the clay pigeons (`F45Grips.Setup` with `expect`). The kit is destroyed with its scene, with everything it
+  made; it touches nothing of the scene (no strip, fade, lighting, bullet box, shading, or post-processing; its
+  `OnDestroy` only destroys what it made). The thrower is built by the same `BuildSet`/`AttachFlinger`/`FlingerPanel` as
+  the level's, so it looks and behaves the same; the panel's fonts are now made once per builder and shared. It is not
+  switched on (`m_isSwitchedOn` dropped) and comes loaded with the small clay pigeon, since H3VR2 has no clay pigeons:
+  START works at once, and SCAN OBJECT still takes whatever lies on the tray. Effects, sounds, shards, blasts
+  (`Explosions`), and the distance-grab fix use `LevelBuilder.Active`, so they work in the kit as in the levels.
+- **Placing.** Spawned at a Vendo (its `SpawnPosition` within 1 m of the asked point), it faces the Vendo's facing (the
+  panel toward the player at the Vendo, the throws away from it), steps forward from the spawn point until it clears the
+  Vendo's colliders seen from above by 15 cm, and stands on the highest solid, still surface below (not the Vendo, the
+  player, a loose item, or itself). Elsewhere it stands upright where asked.
+- **Deleting and saving (chosen).** It is not one of the game's items (no `SerializableObjectRoot`), so vault scene saves
+  skip it and a save made with one loads the same with or without the mod, and the RecyclR does not take it. The wrist
+  menu's Clear Everything (`Items.ClearUnequippedItems`, postfix) removes every Thing Flinger no hand holds, as it removes
+  the game's items. In this mod's levels the trash bin takes it, as any prop. Grabbing and throwing are the level
+  thrower's (free hold).
+- **Icon.** The Vendo's pictures are 1024 x 512 orthographic views of the item lying on a gray ground (134, 134, 132)
+  with a soft shadow below and to the right (read from the game's own sprites). `VendoFlinger.MakeIcon` draws the thrower
+  the same way the first time the Vendo shows the entry (`ItemSpawnerItem.SetItem` and the item page's `SetItemInternal`,
+  postfixes; the fallback icon until then): a thrower built 6 km below the level on an unnamed layer, lit by its own
+  light-probe values (`LightProbeUsage.CustomProvided`) so it looks the same in every level, an orthographic camera with
+  no post-processing, then the gray ground, grain, and shadow added on the CPU. It is kept as `vendo_thing_flinger.png`
+  in the cache folder (a new cache draws it again) and loaded at the next start. A scene's directional light still adds
+  to the first drawing.
+
+### The name (F45-Redux)
+
+The mod is F45-Redux from 4.2 on. The levels keep H3VR's names, "Friendly 45 Range" and "Spooky 45 Range".
+
+| What | Up to 4.1 | 4.2 |
+| --- | --- | --- |
+| Plugin name (Mods page, log source) | Friendly 45 Range | F45-Redux |
+| Plugin GUID, config file | `retubed.mods.friendly45range` | `retubed.mods.f45redux` |
+| DLL | `Friendly45Range.dll` | `F45Redux.dll` |
+| Zip, manifest name, install folder | `H3VR2-Friendly_45_Range-<version>.zip`, `Friendly_45_Range`, `plugins\H3VR2-Friendly_45_Range` | `H3VR2-F45_Redux-<version>.zip`, `F45-Redux`, `plugins\H3VR2-F45-Redux` |
+| Shader bundle file | `friendly45_shaders.bundle` | `f45redux_shaders.bundle` (the same bytes) |
+| Extractor | `tools\extract_friendly45.py` | `tools\extract_f45.py` |
+| Cache | `BepInEx\cache\Friendly45Range` | `BepInEx\cache\F45Redux` |
+| Config section | `[Friendly 45 Settings]` | `[F45-Redux Settings]` |
+| Configure page | "Friendly 45" (key `friendly45`) | "F45-Redux" (key `f45redux`) |
+| Namespace | `Friendly45Range` | `F45Redux` |
+| Developer log prefix | `[Friendly45]` | `[F45]` |
+
+The zip's name part has an underscore: RETUBED's mod manager reads the zip's name as Author-Name-Version
+(`THUNDERSTORE_NAME` in `recomp\release\modman.py`), so `H3VR2-F45-Redux-4.2.0` would not parse. The manifest's name
+has the hyphen: the Mods page shows it with underscores as spaces (`_display`) in the row and in the install and
+remove lines, and the folder is `key_from(author + "-" + manifest name)`. So no one name gives both "F45-Redux" on
+the page and an underscore in the folder. The page wins: `plugins\H3VR2-F45-Redux`. The page title is 9
+characters, shorter than "Friendly 45" (11) and the Recomp pages' titles (6 to 27).
+
+Kept on purpose: the scene guids (MD5 of the old GUID and the variant: the vault matches scene saves by them), the
+content module `friendly45.retubed` with its RefIds and def names, the shader names `Hidden/Friendly45/*` and the
+editor project's `Assets/Friendly45` folder and `Friendly45.EditorTools` namespace (the bundle was built from them and
+is not rebuilt), and the command-line flags (`-f45-*`). The bundle builder now writes `f45redux_shaders.bundle`.
+
+What players have under the old name carries over (`src\Rename.cs`, tested in `SetupTest.cs` and `test_convert.py`):
+
+- **An old copy.** Its GUID differs, so BepInEx loads it beside F45-Redux and both would register the levels.
+  `Plugin.Awake` looks for `Friendly45Range.dll` below `BepInEx\plugins`. BepInEx 5.4.23's `Chainloader.Start` sorts the
+  plugins by GUID (a `SortedDictionary`, then `TopologicalSort`), so `retubed.mods.f45redux` loads first and the old
+  one is not yet in `Chainloader.PluginInfos`: the file is what counts. The old GUID there is checked too. When one is
+  there, F45-Redux binds nothing, writes one warning that names the folder and says to remove Friendly 45 Range on the
+  Mods page, and stays off. It moves neither the old config nor the old cache, so the old copy keeps working.
+- **The config file.** BepInEx makes the plugin's `ConfigFile` in `BaseUnityPlugin`'s constructor and reads the file
+  named after the GUID if there is one. Nothing is bound before `Awake`, so `Awake` moves
+  `retubed.mods.friendly45range.cfg` to the new name when the new file is not there (a copy when the move fails) and
+  calls `Config.Reload`. One line.
+- **The section.** After the reload, the values of `[Friendly 45 Settings]` are BepInEx's orphaned entries. They move to
+  `[F45-Redux Settings]` before anything is bound, so the binds pick them up and the next save drops the old section.
+  One line. A value the new section already has wins.
+- **The cache.** In `FirstRun.Start`, with the new lock held and `General.CachePath` empty, `CacheStore.MoveRenamed`
+  takes the old lock, deletes old leftovers (`.new-*`, `.old`), renames the folder, moves `.extract_log.txt`, and
+  deletes the old `.lock`. Only when the new folder is missing or empty. One line. When the rename fails and the old
+  cache is good, it is read where it is for this session.
+
+### The night lamp check
+
+4.1's night self-test failed "the Vendo lamp ... 273.0 mm off the Vendo's lamp point". The Vendo does not move. From
+3.8.14 on, `MoveLampToVendo` hung the lamp 0.297 m in front of the Vendo, and then `PlaceVendo`'s older 3.3 step (a
+non-directional light within the Vendo's footprint moves to its face plus 0.25 m, 0.57 m) pushed it straight forward by
+0.273 m, along the Vendo's own facing. So the lamp has always hung on the Vendo's center line (0.000 m to the side) at
+0.57 m, pointing as `LampAimFromVendo` says (the step moves it, never turns it); only the log line's "forward 0.297" and
+the check's expectation were wrong. `LampFromVendo` is now (0, 1.863, 0.57) and the lamp skips the 3.3 step: the same
+world position, now what the log and the check say.

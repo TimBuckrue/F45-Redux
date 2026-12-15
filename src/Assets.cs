@@ -5,38 +5,29 @@ using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     internal static class Assets
     {
-        /// <summary>how many top mip levels of this texture can be dropped (at most `want`): a level must keep at least one
-        /// further mip and, for block-compressed formats, sides that are multiples of 4</summary>
-        internal static int UsableSkip(CacheFormat.TexHeader h, int want)
-        {
-            bool block = h.Format == 10 || h.Format == 12 || h.Format == 24 || h.Format == 25;
-            int s = 0;
-            while (s < want && s + 1 < h.Mips)
-            {
-                int w = h.Width >> (s + 1), hh = h.Height >> (s + 1);
-                if (w < 1 || hh < 1 || (block && (w % 4 != 0 || hh % 4 != 0))) break;
-                s++;
-            }
-            return s;
-        }
-
-        /// <summary>a cache texture; `skip` top mip levels are left out (3.0: the Texture Quality setting, as Unity's
-        /// masterTextureLimit does it, but for the mod's own textures only)</summary>
-        internal static Texture2D Texture(byte[] b, string name, int skip = 0)
+        /// <summary>a cache texture, whole. 4.1: a world texture (F45Textures.WorldSet) is made in RETUBED's Texture Quality
+        /// group, so Unity uploads it at the group's limit, as the game's own world textures; anything else, or without
+        /// the group, at full resolution (3.0's own mip skipping for the mod's Texture Quality row is gone)</summary>
+        internal static Texture2D Texture(byte[] b, string name, bool world = false)
         {
             var h = CacheFormat.ReadTex(b);
-            skip = UsableSkip(h, skip);
             int off = h.DataOffset, len = h.DataLength;
-            for (int m = 0; m < skip; m++)
+            Texture2D tex = null;
+            if (world && F45Textures.Available)
             {
-                int ls = CacheFormat.LevelSize(h.Format, Math.Max(1, h.Width >> m), Math.Max(1, h.Height >> m));
-                off += ls; len -= ls;
+                try
+                {
+                    tex = new Texture2D(h.Width, h.Height, (TextureFormat)h.Format, h.Mips, h.Linear, false,
+                                        new MipmapLimitDescriptor(true, F45Textures.Group)) { name = name };
+                }
+                catch (Exception e) { F45Textures.Refused(e); tex = null; }
             }
-            var tex = new Texture2D(Math.Max(1, h.Width >> skip), Math.Max(1, h.Height >> skip), (TextureFormat)h.Format, h.Mips - skip, h.Linear) { name = name };
+            if (tex == null)
+                tex = new Texture2D(h.Width, h.Height, (TextureFormat)h.Format, h.Mips, h.Linear) { name = name };
             var pin = GCHandle.Alloc(b, GCHandleType.Pinned);
             try
             {

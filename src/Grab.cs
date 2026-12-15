@@ -1,4 +1,4 @@
-// Friendly 45 Range: H3VR's props grabbed with the game's own hands, as H3VR allows (FVRPhysicalObject):
+// F45-Redux: H3VR's props grabbed with the game's own hands, as H3VR allows (FVRPhysicalObject):
 //   - grabbable unless the vault element is IsPickupLocked (pots, pigeons, cans, the 10-inch plate, the clay thrower,
 //     and the standees; not the gong, rods, tables, or bin);
 //   - a kinematic-locked object (the standees) can be grabbed: H3VR makes its body dynamic while held and kinematic
@@ -17,7 +17,7 @@ using System.Linq;
 using Footlong;
 using UnityEngine;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     public class F45Grabbable : MonoBehaviour
     {
@@ -74,7 +74,7 @@ namespace Friendly45Range
                 if (Throwable != null) { Throwable.distantGrabbable = false; Throwable.enabled = false; }
                 if (GrabVolume != null) GrabVolume.enabled = false;
             }
-            catch (Exception e) { Plugin.Log.LogWarning("[Friendly45] releasing a breaking prop: " + e.Message); }
+            catch (Exception e) { Plugin.Log.LogWarning("[F45] releasing a breaking prop: " + e.Message); }
         }
 
         void OnDestroy()
@@ -127,7 +127,7 @@ namespace Friendly45Range
                 Pulled++;
                 Last = $"{inter.name}: from {objPos} to {newPos} (grip point {grip}, palm {palm}, {Vector3.Distance(objPos, newPos):F2} m)";
             }
-            catch (Exception e) { Plugin.Log.LogWarning("[Friendly45] distance grab: " + e.Message); }
+            catch (Exception e) { Plugin.Log.LogWarning("[F45] distance grab: " + e.Message); }
         }
     }
 
@@ -176,7 +176,7 @@ namespace Friendly45Range
                 var can = go.GetComponent<F45SodaCan>(); if (can != null) can.Grab = g;
                 s.Grabbables.Add(g);
                 // a thrown copy gets the level's grab points at once (the level's own props: F45Grips.Setup, after the build)
-                if (!s.Level) try { F45Grips.Current?.Register(g); } catch (Exception e) { Plugin.Log.LogWarning("[Friendly45] grips on a thrown copy: " + e.Message); }
+                if (!s.Level) try { F45Grips.Current?.Register(g); } catch (Exception e) { Plugin.Log.LogWarning("[F45] grips on a thrown copy: " + e.Message); }
             }
         }
 

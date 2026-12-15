@@ -1,18 +1,18 @@
 // The first start outside the game: the plugin's own CacheStore, Converter, and ProgressRelay run the bundled extractor
 // on RETUBED's Python, exactly as FirstRun.cs does in the game (minus Unity), and print the lines the BepInEx log
 // would get. Run by test_convert.py.
-//   dotnet ConvertTest.dll <python.exe> <extract_friendly45.py> <BepInEx folder> [--h3vr <folder>] [--no-steam] [--expect <exit code>]
+//   dotnet ConvertTest.dll <python.exe> <extract_f45.py> <BepInEx folder> [--h3vr <folder>] [--no-steam] [--expect <exit code>]
 using System;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
-using Friendly45Range;
+using F45Redux;
 
 static class ConvertTest
 {
     static readonly Stopwatch clock = Stopwatch.StartNew();
 
-    static void Log(string level, string text) => Console.WriteLine($"[{clock.Elapsed.TotalSeconds,6:0.0} s] [{level,-7}:Friendly 45 Range] {text}");
+    static void Log(string level, string text) => Console.WriteLine($"[{clock.Elapsed.TotalSeconds,6:0.0} s] [{level,-7}:F45-Redux] {text}");
 
     static int Main(string[] args)
     {
@@ -25,8 +25,9 @@ static class ConvertTest
             else if (args[i] == "--no-steam") noSteam = true;
             else if (args[i] == "--expect") expect = int.Parse(args[++i]);
         }
-        string cache = Path.Combine(bep, "cache", "Friendly45Range");
-        string[] oldPlaces = { Path.Combine(bep, "plugins", "Friendly45Range", "cache") };
+        string cache = Path.Combine(bep, "cache", "F45Redux");
+        string[] oldPlaces = { Path.Combine(bep, "plugins", OldName.Folder, "cache") };
+        string renamed = Path.Combine(bep, "cache", OldName.Folder);
 
         // Awake: FirstRun.Start
         string why;
@@ -34,6 +35,9 @@ static class ConvertTest
         {
             if (held != null)
             {
+                if (CacheStore.MoveRenamed(renamed, cache, out var whyNot) == CacheStore.Renamed.Moved)
+                    Log("Info", $"Moved the converted levels from {renamed} to {cache}, where updates of the mod keep them.");
+                else if (whyNot != null) Log("Warning", $"The converted levels in {renamed} could not be moved to {cache} ({whyNot}). They are made again instead.");
                 var from = CacheStore.Migrate(cache, oldPlaces, m => Log("Warning", m));
                 if (from != null) Log("Info", $"Moved the converted levels from {from} to {cache}, where updates of the mod keep them.");
             }
@@ -44,7 +48,7 @@ static class ConvertTest
             Log("Info", "the cache is good: the levels come on at once");
             return expect == 0 ? 0 : 1;
         }
-        Log("Info", Converter.StartLine("4.0.0", why));
+        Log("Info", Converter.StartLine("4.2.0", why));
 
         // the coroutine: FirstRun.Run and Convert
         using (var held = CacheStore.TryLock(cache))
@@ -85,7 +89,7 @@ static class ConvertTest
             }
             CacheStore.Commit(tmp, cache);
             why = CacheStore.Check(cache, 7, "2.9.0", out var man);
-            if (why != null) { Log("Error", "Friendly 45 converted the levels, but the result could not be used: " + why); return 1; }
+            if (why != null) { Log("Error", "F45-Redux converted the levels, but the result could not be used: " + why); return 1; }
             Log("Info", Converter.DoneLine(relay.DoneSeconds ?? clock.Elapsed.TotalSeconds - t0, man.total_bytes, cache));
             Log("Message", Converter.Ready);
             bool clean = !Directory.Exists(tmp) && !Directory.Exists(cache + ".old");

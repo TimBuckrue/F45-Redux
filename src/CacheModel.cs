@@ -1,8 +1,8 @@
-// Friendly 45 Range for RETUBED: the cache the extractor writes (scene.json + binary files), as the plugin reads it.
+// F45-Redux for RETUBED: the cache the extractor writes (scene.json + binary files), as the plugin reads it.
 // Field names follow scene.json exactly (Newtonsoft maps them by name).
 using System.Collections.Generic;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     public class Manifest
     {

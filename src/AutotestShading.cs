@@ -9,7 +9,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     public partial class Autotest
     {
@@ -643,13 +643,23 @@ namespace Friendly45Range
                             yield return StartCoroutine(Picture(b, vname + "_off", vf, vt, 60f));
                             var pOff = lastPixels;
                             yield return StartCoroutine(SetGraphics("High", false, p0));
-                            yield return StartCoroutine(Picture(b, vname + "_high", vf, vt, 60f));
-                            var pNew = lastPixels;
-                            // 3.7: the same with the foliage's mesh normals left out (3.6's resolve on the needles)
-                            F45Pass.FoliageNormalsOff = true;
-                            try { yield return StartCoroutine(Picture(b, vname + "_foliagedepthnormals", vf, vt, 60f)); }
-                            finally { F45Pass.FoliageNormalsOff = false; }
-                            var pFolOld = lastPixels;
+                            // 4.1: these checks are about the Surface normals (3.4 to 3.8), the option Graphics.ShadowNormals
+                            // keeps; the shipped default is Pixel since 3.8.10 (the user's choice: 3.1's look), so they set
+                            // Surface for their two pictures and put the player's value back
+                            string normals0 = Plugin.CfgShadowNormals.Value;
+                            Plugin.CfgShadowNormals.Value = "Surface";
+                            Color32[] pNew, pFolOld;
+                            try
+                            {
+                                yield return StartCoroutine(Picture(b, vname + "_high", vf, vt, 60f));
+                                pNew = lastPixels;
+                                // 3.7: the same with the foliage's mesh normals left out (3.6's resolve on the needles)
+                                F45Pass.FoliageNormalsOff = true;
+                                try { yield return StartCoroutine(Picture(b, vname + "_foliagedepthnormals", vf, vt, 60f)); }
+                                finally { F45Pass.FoliageNormalsOff = false; }
+                                pFolOld = lastPixels;
+                            }
+                            finally { Plugin.CfgShadowNormals.Value = normals0; }
                             F45Pass.NormalMode = 1;
                             try { yield return StartCoroutine(Picture(b, vname + "_pixelnormals", vf, vt, 60f)); }
                             finally { F45Pass.NormalMode = 0; }
@@ -703,7 +713,7 @@ namespace Friendly45Range
                                        $"{fO * 100:F2} % ({rO.real} px) with 3.1's pixel normals{(conclusive ? "" : " (they show none here either: inconclusive)")}; not counted: {rN.foliage} px on foliage, {rN.silhouette} px at object outlines, {rN.shadowDetail} px on the ground that the world-up control shows too (the shadow's own detail) " +
                                        $"(3.1: {rO.foliage}, {rO.silhouette}, {rO.shadowDetail}); fallback to the pixel normal on {fbAll} px ({fbBands} of the counted bands); mask {vname}_bands.png (magenta counted, cyan foliage, yellow outlines, green shadow detail), fallback {vname}_fallback.png (magenta); ");
                         }
-                        Check("no bright bands inside shadows close to the ground at a grazing angle", viewsRead > 0 && bandsOk,
+                        Check("no bright bands inside shadows close to the ground at a grazing angle (Graphics.ShadowNormals = Surface)", viewsRead > 0 && bandsOk,
                               sbB + "(pass: at most 0.4 % of the shadowed pixels off the foliage, and at most a quarter of 3.1's where those show bands)");
                         // 3.7: the needles in the sun's shadow (the shadow map's, read through the world-up control) are darkened:
                         // 3.6's depth-rebuilt normal left half of them at full brightness (it faced away from the sun)
@@ -718,7 +728,7 @@ namespace Friendly45Range
                                            $"{fOld * 100:F1} % with 3.6's depth normals ({fv}_foliagedepthnormals.png); mean High/Off {fr.meanNew:F3} vs {fr.meanOld:F3} (world-up control {fr.meanUp:F3}); " +
                                            $"not counted: {fr.darkLeft} px the game lit away from the sun, left as they are; ");
                             }
-                            Check("the trees' needles and leaves darken in the sun's shadow (their own and each other's)", folOk,
+                            Check("the trees' needles and leaves darken in the sun's shadow (their own and each other's; Graphics.ShadowNormals = Surface)", folOk,
                                   sbF + "(pass: at most 20 % of the sunlit ones left at full brightness, and at most 0.75 x 3.6's where 3.6 left 10 % or more; " +
                                   (foliageViews.Count == 0 ? "no view had 2000 such pixels: " : "") + "3.7.0's run: close_grazing_spawn 17.9 % vs 25.9 %, close_grazing_shadow 7.9 % vs 48.0 %)");
                         }
@@ -991,7 +1001,7 @@ namespace Friendly45Range
         void ShadingGoneCheck()
         {
             var vols = UnityEngine.Object.FindObjectsByType<Volume>(FindObjectsInactive.Include, FindObjectsSortMode.None).Count(v => v != null && v.name.StartsWith("F45", StringComparison.Ordinal));
-            Check("Friendly 45 shadows, AO, and post-processing gone in the Hub",
+            Check("F45-Redux shadows, AO, and post-processing gone in the Hub",
                   !F45Shading.Hooked && F45Shading.LiveTextures == 0 && F45Shading.LiveMaterials == 0 && F45PostFx.Active == null && F45PostFx.LiveProfiles == 0 && vols == 0 &&
                   !F45PostFx.Hooked && F45PostFx.LiveMaterials == 0,
                   $"camera hooks {(F45Shading.Hooked || F45PostFx.Hooked ? "still installed" : "removed")}, shadow maps {F45Shading.LiveTextures}, materials {F45Shading.LiveMaterials + F45PostFx.LiveMaterials}, F45 volumes {vols}, profiles {F45PostFx.LiveProfiles}; shading {F45Shading.Status}");

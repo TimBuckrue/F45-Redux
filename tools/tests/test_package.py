@@ -32,17 +32,18 @@ class PackageTest(unittest.TestCase):
     def test_contents(self):
         path = self.make()
         ver = package.version()
-        self.assertEqual(os.path.basename(path), f"H3VR2-Friendly_45_Range-{ver}.zip")
+        self.assertEqual(os.path.basename(path), f"H3VR2-F45_Redux-{ver}.zip")
         with zipfile.ZipFile(path) as z:
             names = z.namelist()
             man = json.loads(z.read("manifest.json"))
-        self.assertEqual(man["name"], "Friendly_45_Range")
+        self.assertEqual(man["name"], "F45-Redux")
         self.assertEqual(man["version_number"], ver)
         self.assertNotIn("website_url", man)
-        self.assertIn("Friendly45Range.dll", names)
-        self.assertIn("friendly45_shaders.bundle", names)
+        self.assertIn("F45Redux.dll", names)
+        self.assertIn("f45redux_shaders.bundle", names)
         self.assertIn("README.md", names)
-        self.assertIn("tools/extract_friendly45.py", names)
+        self.assertIn("tools/extract_f45.py", names)
+        self.assertFalse([n for n in names if "friendly" in n.lower()], names)
         self.assertIn("tools/f45x/source.py", names)
         for n in names:
             low = n.lower()
@@ -79,6 +80,10 @@ class PackageTest(unittest.TestCase):
         sys.path.insert(0, os.path.join(_env.recomp(), "release"))
         import modman
         path = self.make()
+        # the zip's name is Author-Name-Version: the name has no hyphen of its own, so it parses as H3VR2, F45_Redux
+        m = modman.THUNDERSTORE_NAME.match(os.path.splitext(os.path.basename(path))[0])
+        self.assertTrue(m, path)
+        self.assertEqual((m.group("author"), m.group("name"), m.group("version")), ("H3VR2", "F45_Redux", package.version()))
         dll = modman.read_dll(os.path.join(BUILD, "release", package.DLL))
         self.assertFalse(dll["first_game"], "the DLL refers to the FistVR namespace")
         self.assertEqual(dll["company"], "TimBuckrue")
@@ -86,8 +91,8 @@ class PackageTest(unittest.TestCase):
         bep = os.path.join(data, "mods", "BepInEx")
         for sub in ("core", "plugins", "patchers", "config"):
             os.makedirs(os.path.join(bep, sub))
-        # a copy installed by hand before 4.0 (install.py), with the same plugin GUID: the zip replaces it
-        old = os.path.join(bep, "plugins", "Friendly45Range")
+        # a copy installed by hand (install.py), with the same plugin GUID: the zip replaces it
+        old = os.path.join(bep, "plugins", "F45Redux")
         os.makedirs(old)
         shutil.copyfile(os.path.join(BUILD, "release", package.DLL), os.path.join(old, package.DLL))
         r = modman.install(data, path)
@@ -96,23 +101,25 @@ class PackageTest(unittest.TestCase):
         rows = [x for x in modman.list_mods(data) if x["kind"] == "bepinex"]
         self.assertEqual(len(rows), 1, rows)
         row = rows[0]
-        self.assertEqual(row["name"], "Friendly 45 Range")
+        self.assertEqual(row["name"], "F45-Redux")
         self.assertEqual(row["version"], package.version())
         self.assertEqual(row.get("author"), "TimBuckrue")
         self.assertEqual(row["problems"], [], row)            # not "made for H3VR", nothing else wrong
         self.assertNotIn("H3VR", row["state"])
         self.assertTrue(row["enabled"])
-        folder = os.path.join(bep, "plugins", "H3VR2-Friendly_45_Range")
-        for n in (package.DLL, package.BUNDLE, "README.md", "manifest.json", os.path.join("tools", "extract_friendly45.py")):
+        folder = os.path.join(bep, "plugins", "H3VR2-F45-Redux")
+        for n in (package.DLL, package.BUNDLE, "README.md", "manifest.json", os.path.join("tools", "extract_f45.py")):
             self.assertTrue(os.path.isfile(os.path.join(folder, n)), n)
         # the extractor in the installed copy writes where the plugin looks
         from f45x import source as SRC
         self.assertEqual(os.path.normcase(SRC.default_cache(os.path.join(folder, "tools"))),
-                         os.path.normcase(os.path.join(bep, "cache", "Friendly45Range")))
+                         os.path.normcase(os.path.join(bep, "cache", "F45Redux")))
         # installed again (an update): replaced in place, said as a reinstall
         r = modman.install(data, path)
         self.assertTrue(r["ok"], r)
         self.assertTrue(os.path.isdir(folder))
+        self.assertIn("F45-Redux", " ".join(r["lines"]))
+        self.assertNotIn("F45 Redux", " ".join(r["lines"]))
         print("\n  " + " | ".join(r["lines"]) + f"\n  row: {row['name']} {row['version']} by {row['author']}, "
               f"{row['file_count']} files, problems {row['problems']}")
 

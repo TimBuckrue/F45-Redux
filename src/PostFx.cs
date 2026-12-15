@@ -1,4 +1,4 @@
-// Friendly 45 Range 3.1: the "Post Processing" setting. "H3VR" gives the two levels H3VR's own color grading and bloom
+// F45-Redux 3.1: the "Post Processing" setting. "H3VR" gives the two levels H3VR's own color grading and bloom
 // (its three global PPv2 volumes Post_CC_Default_Aces_Hickock and Post_Bloom_Default, the same in both scenes);
 // "H3VR2" leaves the game's picture as it is. notes\DESIGN.md 3.1, "Post-processing".
 //
@@ -30,7 +30,7 @@ using UnityEngine.Rendering.RenderGraphModule;
 using UnityEngine.Rendering.RenderGraphModule.Util;
 using UnityEngine.Rendering.Universal;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     internal static class F45PostFx
     {
@@ -71,7 +71,7 @@ namespace Friendly45Range
             }
             catch (Exception e)
             {
-                Plugin.Log.LogError("[Friendly45] H3VR post-processing could not be set up (the game's picture stays): " + e);
+                Plugin.Log.LogError("[F45] H3VR post-processing could not be set up (the game's picture stays): " + e);
                 Remove("failed");
                 Status = "failed: " + e.Message;
             }
@@ -142,7 +142,7 @@ namespace Friendly45Range
                 gradePass.Material = gradeMat;
                 if (!hooked) { RenderPipelineManager.beginCameraRendering += OnBeginCamera; hooked = true; }
             }
-            Plugin.Log.LogInfo("[Friendly45] post-processing: " + DescribeVolumes());
+            Plugin.Log.LogInfo("[F45] post-processing: " + DescribeVolumes());
         }
 
         static void OnBeginCamera(ScriptableRenderContext ctx, Camera cam)
@@ -156,7 +156,7 @@ namespace Friendly45Range
             }
             catch (Exception e)
             {
-                Plugin.Log.LogError("[Friendly45] H3VR grading pass stopped after an error: " + e);
+                Plugin.Log.LogError("[F45] H3VR grading pass stopped after an error: " + e);
                 Unhook();
             }
         }

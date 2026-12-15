@@ -13,7 +13,7 @@ using Footlong;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     internal class EnvironmentState
     {

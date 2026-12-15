@@ -1,6 +1,6 @@
-// Friendly 45 Range 3.1: the graphics settings H3VR has for these levels (Shadow Quality, Texture Quality, Ambient
-// Occlusion) and the choice of post-processing (Post Processing: H3VR2 or H3VR), stored in the mod's BepInEx config,
-// applied only inside the Friendly 45 levels, and shown as one more page ("Friendly 45") in the game's VendOS Configure
+// F45-Redux 3.1: the graphics settings H3VR has for these levels (Shadow Quality, Ambient Occlusion; 4.1:
+// Texture Quality is RETUBED's own, see WorldTextures.cs) and the choice of post-processing (Post Processing: H3VR2 or
+// H3VR), stored in the mod's BepInEx config, applied only inside the two levels, and shown as one more page ("F45-Redux") in the game's VendOS Configure
 // app, after RETUBED's Recomp pages. Shadows and ambient occlusion are drawn by Shading.cs with the mod's shader bundle;
 // the post-processing choice is a URP Volume (PostFx.cs).
 //
@@ -11,8 +11,9 @@
 //                      Potato, also without shadows, were the same as Turbo Potato here and are no longer listed); default
 //                      High. Shadow values per level after RefreshQuality (cascade splits forced to 0.0159/0.173/0.42,
 //                      two-cascade split 0.1): see ShadowLevels.
-//   Texture Quality  = Unity's masterTextureLimit (Full Res, Half Res, Quarter Res, Eighth Res). H3VR has no row for it;
-//                      every H3VR level uses Full Res, so that is the default.
+//   Texture Quality  = 3.0 to 4.0 had a row of its own here (Full, Half, Quarter, Eighth Res: top mip levels left out of
+//                      every cache texture). 4.1: removed; the level's world textures follow RETUBED's Texture Quality
+//                      (its mipmap limit group, WorldTextures.cs), and the old config entry is dropped as no longer read.
 //   Ambient Occlusion = H3VR's "SSAO (CRAZY EXPENSIVE)" Off / On, default Off (H3VR's default too): PPv2
 //                      AmbientOcclusion, Multi-scale Volumetric Obscurance, quality Medium, intensity 0.5, radius 0.25,
 //                      thickness 2, ambient only, color black (profile Post_AO_Default).
@@ -25,7 +26,7 @@ using UnityEngine;
 using UnityEngine.UI;
 using ConfiguRApp = Footlong.VendOS.ConfiguR.ConfiguR;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     internal static class F45Graphics
     {
@@ -53,14 +54,15 @@ namespace Friendly45Range
         internal static readonly Vector3 Cascade4Split = new Vector3(0.0159f, 0.173f, 0.42f);
         internal const float Cascade2Split = 0.1f;
         internal static readonly string[] ShadowNames = Array.ConvertAll(ShadowLevels, l => l.Name);
-        internal static readonly string[] TextureNames = { "Full Res", "Half Res", "Quarter Res", "Eighth Res" };
         internal static readonly string[] AoNames = { "Off", "On" };
         internal static readonly string[] PostNames = { "H3VR2", "H3VR" };
         /// <summary>3.8: the level without sun shadows (H3VR's Low, Potato, and Turbo Potato; only Turbo Potato is listed)</summary>
         internal const string ShadowOffName = "Turbo Potato";
-        internal const string DefaultShadow = "High", DefaultTexture = "Full Res", DefaultPost = "H3VR";
+        internal const string DefaultShadow = "High", DefaultPost = "H3VR";
+        /// <summary>the config section of these settings (4.2: renamed from OldName.Section, carried over by Plugin.MoveOldSection)</summary>
+        internal const string Section = "F45-Redux Settings";
 
-        internal static ConfigEntry<string> CfgShadow, CfgTexture, CfgPost;
+        internal static ConfigEntry<string> CfgShadow, CfgPost;
         internal static ConfigEntry<bool> CfgAo, CfgNightShadows;
         internal static ConfigEntry<float> CfgDepthBias, CfgNormalBias;
 
@@ -68,23 +70,20 @@ namespace Friendly45Range
         {
             // 3.8: a config still holding a removed value (Low, Potato) gets the value with the same effect, not the list's
             // first entry (BepInEx's AcceptableValueList would turn an unknown value into "Ultra")
-            string rawShadow = RawValue(c, "Friendly 45 Settings", "ShadowQuality");
-            CfgShadow = c.Bind("Friendly 45 Settings", "ShadowQuality", DefaultShadow,
-                new ConfigDescription("Shadows in these levels: Ultra (4 cascades, 320 m), High (2 cascades, 160 m; H3VR's default), Medium (1 cascade, 80 m), Turbo Potato (none). H3VR's names; its Low and Potato also had no shadows and read as Turbo Potato. Also on the 'Friendly 45' page of the in-game Configure app.",
+            string rawShadow = RawValue(c, Section, "ShadowQuality") ?? RawValue(c, OldName.Section, "ShadowQuality");
+            CfgShadow = c.Bind(Section, "ShadowQuality", DefaultShadow,
+                new ConfigDescription("Shadows in these levels: Ultra (4 cascades, 320 m), High (2 cascades, 160 m; H3VR's default), Medium (1 cascade, 80 m), Turbo Potato (none). H3VR's names; its Low and Potato also had no shadows and read as Turbo Potato. Also on the 'F45-Redux' page of the in-game Configure app.",
                     new AcceptableValueList<string>(ShadowNames)));
             if (rawShadow != null && RemovedShadowNames.TryGetValue(rawShadow, out var mapped))
             {
                 CfgShadow.Value = mapped;
                 ShadowMappedFrom = rawShadow;
-                Plugin.Log.LogInfo($"[Friendly45] config: Shadow Quality '{rawShadow}' is no longer offered (it drew no shadows, the same as '{mapped}'): now '{mapped}'.");
+                Plugin.Log.LogInfo($"[F45] config: Shadow Quality '{rawShadow}' is no longer offered (it drew no shadows, the same as '{mapped}'): now '{mapped}'.");
             }
-            CfgTexture = c.Bind("Friendly 45 Settings", "TextureQuality", DefaultTexture,
-                new ConfigDescription("Resolution of this mod's own textures (Unity's texture quality names; H3VR uses Full Res at every level). The game's own textures are not affected.",
-                    new AcceptableValueList<string>(TextureNames)));
-            CfgAo = c.Bind("Friendly 45 Settings", "AmbientOcclusion", false,
+            CfgAo = c.Bind(Section, "AmbientOcclusion", false,
                 "H3VR's 'SSAO (CRAZY EXPENSIVE)' in these levels (off by default).");
-            CfgPost = c.Bind("Friendly 45 Settings", "PostProcessing", DefaultPost,
-                new ConfigDescription("Color grading and bloom in these levels: H3VR (H3VR's own: ACES, +1 EV, contrast -15, saturation +3, temperature +9.5, bloom) or H3VR2 (the game's own picture). Also on the 'Friendly 45' page of the in-game Configure app.",
+            CfgPost = c.Bind(Section, "PostProcessing", DefaultPost,
+                new ConfigDescription("Color grading and bloom in these levels: H3VR (H3VR's own: ACES, +1 EV, contrast -15, saturation +3, temperature +9.5, bloom) or H3VR2 (the game's own picture). Also on the 'F45-Redux' page of the in-game Configure app.",
                     new AcceptableValueList<string>(PostNames)));
             CfgNightShadows = c.Bind("Lighting", "NightMoonShadows", false,
                 "Let the night level's moon (Lighting.NightMoon above 0) cast real-time shadows (H3VR's night has no moon: only its small spot light casts). Off by default.");
@@ -93,7 +92,6 @@ namespace Friendly45Range
             CfgNormalBias = c.Bind("Debug", "ShadowNormalBiasTexels", 1.5f,
                 "Sun shadow normal bias in shadow-map texels of each cascade (the equivalent of H3VR's normal bias 0.02; see DESIGN.md 3.1).");
             CfgShadow.SettingChanged += (s, e) => Changed("Shadow Quality");
-            CfgTexture.SettingChanged += (s, e) => Changed("Texture Quality");
             CfgAo.SettingChanged += (s, e) => Changed("Ambient Occlusion");
             CfgPost.SettingChanged += (s, e) => Changed("Post Processing");
             CfgNightShadows.SettingChanged += (s, e) => Changed("Night moon shadows");
@@ -120,7 +118,6 @@ namespace Friendly45Range
         }
 
         internal static int ShadowIndex => Math.Max(0, Array.IndexOf(ShadowNames, CfgShadow?.Value ?? DefaultShadow));
-        internal static int TextureSkip => Math.Max(0, Array.IndexOf(TextureNames, CfgTexture?.Value ?? DefaultTexture));
         internal static bool Ao => CfgAo != null && CfgAo.Value;
         internal static bool H3vrPost => (CfgPost?.Value ?? DefaultPost) == "H3VR";
         internal static bool NightShadows => CfgNightShadows != null && CfgNightShadows.Value;
@@ -147,37 +144,35 @@ namespace Friendly45Range
         internal static void Apply(LevelBuilder b, string why)
         {
             var sh = ShadowLevels[ShadowIndex];
-            int replaced = 0;
-            if (b != null && b.TexturesSkip != TextureSkip) replaced = b.RebuildTextures(TextureSkip);
             string shading, post;
-            try { shading = F45Shading.Apply(b); } catch (Exception e) { shading = "failed: " + e.Message; Plugin.Log.LogError("[Friendly45] shading: " + e); }
-            try { post = F45PostFx.Apply(b); } catch (Exception e) { post = "failed: " + e.Message; Plugin.Log.LogError("[Friendly45] post-processing: " + e); }
+            try { shading = F45Shading.Apply(b); } catch (Exception e) { shading = "failed: " + e.Message; Plugin.Log.LogError("[F45] shading: " + e); }
+            try { post = F45PostFx.Apply(b); } catch (Exception e) { post = "failed: " + e.Message; Plugin.Log.LogError("[F45] post-processing: " + e); }
             LastApplied = $"{why}: Shadow Quality {sh.Name} (H3VR: {(sh.On ? $"realtime shadows, resolution {sh.Resolution} ({sh.MapSize}), {sh.Cascades} cascade(s), {sh.Distance} m" : "no realtime shadows")}), " +
-                          $"Texture Quality {TextureNames[TextureSkip]} ({(b != null ? b.TexturesSkip : TextureSkip)} top mip level(s) left out{(replaced > 0 ? $", {replaced} textures uploaded again" : "")}), " +
+                          $"textures: {(b != null && b.TexturesOffset != int.MinValue ? $"RETUBED's Texture Quality, group {F45Textures.Group} offset {b.TexturesOffset}, {b.WorldTextureCount} world textures in it, {b.TextureCount - b.WorldTextureCount} kept at full size" : "full resolution (" + F45Textures.State + ")")}, " +
                           $"Ambient Occlusion {(Ao ? "On" : "Off")}, Post Processing {CfgPost?.Value ?? DefaultPost}; drawing: {shading}; post-processing: {post}";
             Log.Add(LastApplied);
-            Plugin.Log.LogInfo("[Friendly45] settings: " + LastApplied);
+            Plugin.Log.LogInfo("[F45] settings: " + LastApplied);
         }
     }
 
-    /// <summary>The "Friendly 45" page of the VendOS Configure app. RETUBED's ConfiguR raises PortPagesRequested after its
+    /// <summary>The "F45-Redux" page of the VendOS Configure app. RETUBED's ConfiguR raises PortPagesRequested after its
     /// own tabs and rows exist (RETUBED's Recomp pages use the same hook); the page is made from ConfiguR's own tab
     /// button and row prefabs (PortAddPage / PortAddRow), exactly as RETUBED's RecompPage does. All of that is reached by
     /// reflection: a RETUBED without the hook just has no page (the settings stay in the BepInEx config), and any failure
     /// is logged and leaves the menu as it was.</summary>
     internal static class F45SettingsPage
     {
-        internal const string Key = "friendly45";
-        internal const string Title = "Friendly 45";
-        internal const string RowShadow = "Shadow Quality", RowTexture = "Texture Quality", RowAo = "Ambient Occlusion", RowPost = "Post Processing";
-        internal static readonly string[] RowOrder = { RowShadow, RowTexture, RowAo, RowPost };
+        internal const string Key = "f45redux";
+        internal const string Title = "F45-Redux";
+        internal const string RowShadow = "Shadow Quality", RowAo = "Ambient Occlusion", RowPost = "Post Processing";
+        internal static readonly string[] RowOrder = { RowShadow, RowAo, RowPost };
         const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
         static readonly FieldInfo valueText = typeof(FreeVendOSSlider).GetField("_valueText", Any);
 
         internal sealed class Page
         {
             public ConfiguRApp Owner; public Button Tab;
-            public FreeVendOSSlider Shadow, Texture; public VendOSToggle Ao, Post;
+            public FreeVendOSSlider Shadow; public VendOSToggle Ao, Post;
             public readonly List<KeyValuePair<string, Component>> Rows = new List<KeyValuePair<string, Component>>();
             public bool Alive => Owner != null && Tab != null;
         }
@@ -198,7 +193,7 @@ namespace Friendly45Range
                 HookState = "installed";
             }
             catch (Exception e) { HookState = "not installed: " + e.Message; }
-            Plugin.Log.LogInfo("[Friendly45] settings page hook: " + HookState);
+            Plugin.Log.LogInfo("[F45] settings page hook: " + HookState);
         }
 
         static object Call(object o, string name, params object[] a)
@@ -237,7 +232,6 @@ namespace Friendly45Range
                 var free = Prop<FreeVendOSSlider>(c, "PortFreeSliderPrefab");
                 var toggle = Prop<VendOSToggle>(c, "PortTogglePrefab");
                 p.Shadow = StepRow(p, c, free, RowShadow, F45Graphics.ShadowNames, () => F45Graphics.ShadowIndex, i => F45Graphics.CfgShadow.Value = F45Graphics.ShadowNames[i]);
-                p.Texture = StepRow(p, c, free, RowTexture, F45Graphics.TextureNames, () => F45Graphics.TextureSkip, i => F45Graphics.CfgTexture.Value = F45Graphics.TextureNames[i]);
                 var t = AddRow(c, toggle);
                 t.SetValues(RowAo, F45Graphics.AoNames[0], F45Graphics.AoNames[1], () => F45Graphics.Ao ? 1f : 0f);
                 t.OnChange.AddListener(on => { if (!refreshing && F45Graphics.Ao != on) F45Graphics.CfgAo.Value = on; });
@@ -250,11 +244,11 @@ namespace Friendly45Range
                 p.Rows.Add(new KeyValuePair<string, Component>(RowPost, pt));
                 Pages.Add(p);
                 UpdateStates(p);
-                Plugin.Log.LogInfo($"[Friendly45] settings page '{Title}' added to Configure on '{c.name}' ({p.Rows.Count} rows; shader bundle: {F45Shading.BundleState})");
+                Plugin.Log.LogInfo($"[F45] settings page '{Title}' added to Configure on '{c.name}' ({p.Rows.Count} rows; shader bundle: {F45Shading.BundleState})");
             }
             catch (Exception e)
             {
-                Plugin.Log.LogWarning("[Friendly45] settings page not added (the menu is unchanged; the settings stay in the BepInEx config): " + (e.InnerException ?? e).Message);
+                Plugin.Log.LogWarning("[F45] settings page not added (the menu is unchanged; the settings stay in the BepInEx config): " + (e.InnerException ?? e).Message);
             }
         }
 
@@ -307,11 +301,10 @@ namespace Friendly45Range
                 {
                     foreach (var kv in p.Rows) kv.Value.GetType().GetMethod("RefreshValue", Any)?.Invoke(kv.Value, null);
                     ShowStep(p.Shadow, F45Graphics.ShadowNames);
-                    ShowStep(p.Texture, F45Graphics.TextureNames);
                     UpdateStates(p);
                 }
             }
-            catch (Exception e) { Plugin.Log.LogWarning("[Friendly45] settings page refresh: " + e.Message); }
+            catch (Exception e) { Plugin.Log.LogWarning("[F45] settings page refresh: " + e.Message); }
             finally { refreshing = false; }
         }
 
@@ -339,7 +332,7 @@ namespace Friendly45Range
         }
     }
 
-    /// <summary>keeps the "Friendly 45" tab after every RETUBED "Recomp" tab, whichever order the pages were added in
+    /// <summary>keeps the "F45-Redux" tab after every RETUBED "Recomp" tab, whichever order the pages were added in
     /// (the PSVR2 tab can appear later)</summary>
     internal class F45TabOrder : MonoBehaviour
     {

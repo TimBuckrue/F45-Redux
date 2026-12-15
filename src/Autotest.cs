@@ -1,8 +1,10 @@
 // Self-test, started from the command line (no headset needed):
 //   -f45-autotest day|night         wait for the Hub, check the registration, load the level as the sandbox panel does,
-//                                   check it, take pictures from fixed viewpoints, and log "[Friendly45] autotest: N passed, M failed"
+//                                   check it, take pictures from fixed viewpoints, and log "[F45] autotest: N passed, M failed"
 //   -f45-autotest-out <folder>      where the pictures go (default: <BepInEx>\f45_autotest)
 //   -f45-autotest-return            then leave through the pause menu's "Return To Hub", check that the Hub is clean, and quit
+//   -f45-autotest flinger           4.2: the Thing Flinger in the Vendo, spawned in the game's own Indoor Range, then the
+//                                   Hub again, and quit (AutotestVendo.cs)
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -18,7 +20,7 @@ using UnityEngine.Profiling;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     public partial class Autotest : MonoBehaviour
     {
@@ -40,21 +42,21 @@ namespace Friendly45Range
             var a = Environment.GetCommandLineArgs();
             if (Array.IndexOf(a, "-f45-autotest") < 0) return;
             _variant = (Arg("-f45-autotest") ?? "day").ToLowerInvariant();
-            if (_variant != "day" && _variant != "night" && _variant != "indoor") _variant = "day";
+            if (_variant != "day" && _variant != "night" && _variant != "indoor" && _variant != "flinger") _variant = "day";
             _out = Arg("-f45-autotest-out") ?? Path.Combine(Paths.BepInExRootPath, "f45_autotest");
             _return = Array.IndexOf(a, "-f45-autotest-return") >= 0;
             ReadBenchArgs();
             // the player keeps running when the window loses focus (someone else using the PC): the self-test only
             Application.runInBackground = true;
-            var go = new GameObject("Friendly45 autotest");
+            var go = new GameObject("F45 autotest");
             DontDestroyOnLoad(go);
             go.AddComponent<Autotest>();
-            Plugin.Log.LogInfo($"[Friendly45] autotest armed: {_variant}, pictures to {_out}, return {_return}");
+            Plugin.Log.LogInfo($"[F45] autotest armed: {_variant}, pictures to {_out}, return {_return}");
         }
 
         internal static void NoteGridItem(SceneDef def) { if (def != null) GridSeen.Add(def); }
 
-        void Log(string s) { Plugin.Log.LogInfo("[Friendly45] " + s); lines.Add(s); }
+        void Log(string s) { Plugin.Log.LogInfo("[F45] " + s); lines.Add(s); }
 
         void Check(string what, bool ok, string detail)
         {
@@ -106,7 +108,7 @@ namespace Friendly45Range
                         {
                             lines.Add($"watchdog: no frame for 120 s during stage '{stage}'; {pass} passed, {fail} failed so far");
                             File.WriteAllLines(Path.Combine(_out, $"F45_{_variant}_autotest.txt"), lines);
-                            Plugin.Log.LogError("[Friendly45] watchdog: no frame for 120 s during stage '" + stage + "'; exiting");
+                            Plugin.Log.LogError("[F45] watchdog: no frame for 120 s during stage '" + stage + "'; exiting");
                         }
                         catch (Exception) { }
                         System.Environment.Exit(4);
@@ -170,6 +172,12 @@ namespace Friendly45Range
             if (_variant == "indoor")
             {
                 yield return StartCoroutine(PlainIndoorRange(all));
+                yield break;
+            }
+            // ---- 4.2: the Thing Flinger from the Vendo in the game's own Indoor Range (AutotestVendo.cs)
+            if (_variant == "flinger")
+            {
+                yield return StartCoroutine(VendoFlingerRun(all));
                 yield break;
             }
 
@@ -1016,7 +1024,7 @@ namespace Friendly45Range
         static async void SpawnInto(Footlong.Content.ItemDef def, Vector3 at, Action<GameObject> done)
         {
             GameObject g = null;
-            try { g = await Footlong.Items.SpawnItemAsync(def, at, Quaternion.identity); } catch (Exception e) { Plugin.Log.LogWarning("[Friendly45] autotest spawn: " + e.Message); }
+            try { g = await Footlong.Items.SpawnItemAsync(def, at, Quaternion.identity); } catch (Exception e) { Plugin.Log.LogWarning("[F45] autotest spawn: " + e.Message); }
             done(g);
         }
 
@@ -1200,7 +1208,7 @@ namespace Friendly45Range
 
         void Summary()
         {
-            Plugin.Log.LogMessage($"[Friendly45] autotest: {pass} passed, {fail} failed");
+            Plugin.Log.LogMessage($"[F45] autotest: {pass} passed, {fail} failed");
             try { File.WriteAllLines(Path.Combine(_out, $"F45_{_variant}_autotest.txt"), lines); } catch (Exception) { }
         }
     }

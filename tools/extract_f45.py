@@ -1,6 +1,6 @@
-"""Friendly 45 Range for RETUBED: extract the level from the player's own H3VR install into a local cache.
+"""F45-Redux for RETUBED: extract the level from the player's own H3VR install into a local cache.
 
-    <RETUBED>\\app\\python\\python.exe extract_friendly45.py [--h3vr <H3VR folder>] [--out <cache folder>]
+    <RETUBED>\\app\\python\\python.exe extract_f45.py [--h3vr <H3VR folder>] [--out <cache folder>]
 
 Finds H3VR (--h3vr, then Steam), checks the build, reads the two Friendly 45 scenes (day: Friendly45_New, night:
 Friendly45_Dark), and writes the cache the plugin loads: meshes, textures, materials, colliders, lights, skies, the
@@ -12,7 +12,7 @@ Since 4.0 the plugin runs this itself on the game's first start (with --progress
 
 Options:
   --h3vr DIR        the H3VR folder (the one with h3vr_Data in it); Steam is searched when it is not H3VR
-  --out DIR         where the cache goes. Default: where the plugin looks (BepInEx\\cache\\Friendly45Range) when this
+  --out DIR         where the cache goes. Default: where the plugin looks (BepInEx\\cache\\F45Redux) when this
                     script is in an installed copy of the mod, else the "cache" folder of the repository
   --no-previews     skip the preview images (faster)
   --verify-only     check an existing cache and stop
@@ -118,7 +118,7 @@ OWN_FILES = ("scene.json", "meshes.bin", "manifest.json", "report.json", "thumb_
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Extract Friendly 45 Range from H3VR into the plugin's cache")
+    ap = argparse.ArgumentParser(description="Extract the Friendly 45 Range levels from H3VR into the F45-Redux plugin's cache")
     ap.add_argument("--h3vr")
     ap.add_argument("--out", default=None)
     ap.add_argument("--no-previews", action="store_true")
@@ -164,7 +164,7 @@ def main(argv=None):
 
     import faulthandler
     faulthandler.enable(file=logf)
-    log(f"Friendly 45 Range extractor {EXTRACTOR_VERSION} (cache format {FORMAT_VERSION}); Python {sys.version.split()[0]}")
+    log(f"F45-Redux extractor {EXTRACTOR_VERSION} (cache format {FORMAT_VERSION}); Python {sys.version.split()[0]}")
     if a.parent_pid:
         watch_parent(a.parent_pid, log)
     if a.verify_only:

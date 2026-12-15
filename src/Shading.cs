@@ -1,5 +1,6 @@
-// Friendly 45 Range 3.1: real-time sun shadows and ambient occlusion in the two levels, drawn with the mod's own shader
-// bundle (friendly45_shaders.bundle, built from shaders_project; notes\DESIGN.md 3.1).
+// F45-Redux 3.1: real-time sun shadows and ambient occlusion in the two levels, drawn with the mod's own shader
+// bundle (f45redux_shaders.bundle, built from shaders_project; notes\DESIGN.md 3.1; the file was friendly45_shaders.bundle
+// before 4.2, and only the file was renamed: its shaders keep their names, Hidden/Friendly45/*).
 //
 // Why this way: the game's shaders neither cast nor receive shadows (no ShadowCaster pass, no _MAIN_LIGHT_SHADOWS
 // variants) and its URP has main-light shadows off, so the mod does both halves itself:
@@ -24,11 +25,11 @@ using UnityEngine.Rendering.RenderGraphModule;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.XR;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     internal static class F45Shading
     {
-        internal const string BundleFile = "friendly45_shaders.bundle";
+        internal const string BundleFile = "f45redux_shaders.bundle";
         internal const string GameUnity = "6000.3.3f1";
         internal const string CasterName = "Hidden/Friendly45/ShadowCaster", ResolveName = "Hidden/Friendly45/Resolve", AoName = "Hidden/Friendly45/AmbientOcclusion",
             GradeName = "Hidden/Friendly45/Grade", NormalsName = "Hidden/Friendly45/Normals";
@@ -112,7 +113,7 @@ namespace Friendly45Range
                 bundle = null;
                 return false;
             }
-            finally { Plugin.Log.LogInfo("[Friendly45] shader bundle: " + BundleState); }
+            finally { Plugin.Log.LogInfo("[F45] shader bundle: " + BundleState); }
         }
 
         internal static bool ShadowsAvailable => Load() && ShadowsSupported;
@@ -160,7 +161,7 @@ namespace Friendly45Range
             if (b != null && F45Graphics.Ao && AoAvailable && night && !aoNightNoted)
             {
                 aoNightNoted = true;
-                Plugin.Log.LogInfo("[Friendly45] ambient occlusion is not drawn by night: the night has no light for it to darken (the setting applies to the day level)");
+                Plugin.Log.LogInfo("[F45] ambient occlusion is not drawn by night: the night has no light for it to darken (the setting applies to the day level)");
             }
             if (!wantShadows && !wantAo)
             {
@@ -194,7 +195,7 @@ namespace Friendly45Range
             }
             catch (Exception e)
             {
-                Plugin.Log.LogError("[Friendly45] shading could not start (the level stays as without it): " + e);
+                Plugin.Log.LogError("[F45] shading could not start (the level stays as without it): " + e);
                 Stop("failed: " + e.Message);
                 Status = "failed: " + e.Message;
             }
@@ -339,7 +340,7 @@ namespace Friendly45Range
                     if (StereoNote.Length == 0)
                     {
                         StereoNote = $"stereo mode {XRSettings.stereoRenderingMode}: only multi-pass stereo is supported; shadows and AO are not drawn in the headset";
-                        Plugin.Log.LogWarning("[Friendly45] " + StereoNote);
+                        Plugin.Log.LogWarning("[F45] " + StereoNote);
                     }
                     return;
                 }
@@ -355,20 +356,20 @@ namespace Friendly45Range
                 if (loggedCameras.Add(cam.GetInstanceID()))
                 {
                     LastCameraInfo = $"camera '{cam.name}' ({cam.cameraType}, stereo {cam.stereoEnabled}, {cam.pixelWidth}x{cam.pixelHeight}, MSAA {cam.allowMSAA}, HDR {cam.allowHDR}, post {data.renderPostProcessing})";
-                    Plugin.Log.LogInfo("[Friendly45] shading on " + LastCameraInfo);
+                    Plugin.Log.LogInfo("[F45] shading on " + LastCameraInfo);
                 }
             }
             catch (Exception e)
             {
                 LastError = e.ToString();
-                Plugin.Log.LogError("[Friendly45] shading stopped after an error (the level stays as without it): " + e);
+                Plugin.Log.LogError("[F45] shading stopped after an error (the level stays as without it): " + e);
                 Stop("error: " + e.Message);
             }
         }
 
         internal static void NoteError(string where, Exception e)
         {
-            if (LastError == null) Plugin.Log.LogError($"[Friendly45] shading: {where}: {e}");
+            if (LastError == null) Plugin.Log.LogError($"[F45] shading: {where}: {e}");
             LastError = where + ": " + e.Message;
         }
     }

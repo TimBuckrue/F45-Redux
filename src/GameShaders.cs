@@ -12,7 +12,7 @@ using System.Reflection;
 using Footlong.Content;
 using UnityEngine;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     internal static class GameShaders
     {
@@ -46,7 +46,7 @@ namespace Friendly45Range
                     if (s != null && s.name == Materials.ShaderName) { LastSource = "persistent bundle"; return s; }
                 }
             }
-            catch (Exception e) { Plugin.Log.LogWarning("[Friendly45] looking for Footlong Standard in the persistent bundle: " + e.Message); }
+            catch (Exception e) { Plugin.Log.LogWarning("[F45] looking for Footlong Standard in the persistent bundle: " + e.Message); }
             return null;
         }
 
@@ -80,7 +80,7 @@ namespace Friendly45Range
                         if (m != null && m.shader != null && m.shader.name == "Skybox/Cubemap") { LastSource = "content bundle " + name; return m.shader; }
                 }
             }
-            catch (Exception e) { Plugin.Log.LogWarning("[Friendly45] loading the game's Skybox/Cubemap shader: " + e.Message); }
+            catch (Exception e) { Plugin.Log.LogWarning("[F45] loading the game's Skybox/Cubemap shader: " + e.Message); }
             return null;
         }
 
@@ -91,7 +91,7 @@ namespace Friendly45Range
             {
                 typeof(ContentLoadManager).GetMethod("DecrementBundleRefCount", Any).Invoke(null, new[] { held.Data });
             }
-            catch (Exception e) { Plugin.Log.LogWarning("[Friendly45] releasing the sky shader's bundle: " + e.Message); }
+            catch (Exception e) { Plugin.Log.LogWarning("[F45] releasing the sky shader's bundle: " + e.Message); }
             held.Data = null;
         }
     }

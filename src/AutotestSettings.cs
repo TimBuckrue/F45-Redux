@@ -1,4 +1,5 @@
-// Self-test, 3.0: the "Friendly 45" Configure page and its three settings, H3VR's fog, and the far-hills picture.
+// Self-test, 3.0: the "F45-Redux" Configure page and its settings, H3VR's fog, and the far-hills picture. 4.1: Texture
+// Quality is RETUBED's own; the level's world textures are checked against its mipmap limit group (WorldTextures.cs).
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -10,16 +11,16 @@ using UnityEngine.Rendering.Universal;
 using UnityEngine.UI;
 using ConfiguRApp = Footlong.VendOS.ConfiguR.ConfiguR;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     public partial class Autotest
     {
         internal struct GameGraphics
         {
-            public int mipLimit; public UnityEngine.ShadowQuality shadows; public float shadowDistance; public int cascades; public float urpShadowDistance; public int urpCascades;
+            public int mipLimit, groupBias; public UnityEngine.ShadowQuality shadows; public float shadowDistance; public int cascades; public float urpShadowDistance; public int urpCascades;
             public bool urpMainShadows; public int rendererFeatures;
-            public override string ToString() => $"mip limit {mipLimit}, Quality shadows {shadows} {shadowDistance} m {cascades} cascades, URP shadows {urpMainShadows} {urpShadowDistance} m {urpCascades} cascades, renderer features {rendererFeatures}";
-            public bool Same(GameGraphics o) => mipLimit == o.mipLimit && shadows == o.shadows && Mathf.Approximately(shadowDistance, o.shadowDistance) && cascades == o.cascades &&
+            public override string ToString() => $"mip limit {mipLimit}, RETUBED's texture group offset {(groupBias == int.MinValue ? "none" : groupBias.ToString())}, Quality shadows {shadows} {shadowDistance} m {cascades} cascades, URP shadows {urpMainShadows} {urpShadowDistance} m {urpCascades} cascades, renderer features {rendererFeatures}";
+            public bool Same(GameGraphics o) => mipLimit == o.mipLimit && groupBias == o.groupBias && shadows == o.shadows && Mathf.Approximately(shadowDistance, o.shadowDistance) && cascades == o.cascades &&
                                                 Mathf.Approximately(urpShadowDistance, o.urpShadowDistance) && urpCascades == o.urpCascades && urpMainShadows == o.urpMainShadows && rendererFeatures == o.rendererFeatures;
         }
 
@@ -27,7 +28,7 @@ namespace Friendly45Range
         {
             var g = new GameGraphics
             {
-                mipLimit = QualitySettings.globalTextureMipmapLimit, shadows = QualitySettings.shadows, shadowDistance = QualitySettings.shadowDistance, cascades = QualitySettings.shadowCascades,
+                mipLimit = QualitySettings.globalTextureMipmapLimit, groupBias = F45Textures.Offset(), shadows = QualitySettings.shadows, shadowDistance = QualitySettings.shadowDistance, cascades = QualitySettings.shadowCascades,
                 rendererFeatures = -1,
             };
             if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset u)
@@ -59,16 +60,17 @@ namespace Friendly45Range
             var sp = b.SpawnPos;
             yield return StartCoroutine(Picture(b, "far_hills", sp + new Vector3(0f, 1.7f, 0f), sp + new Vector3(0f, 8f, 600f), 70f));
 
-            // the settings: defaults as H3VR (High, Full Res, AO off by the user's wish)
+            // the settings: defaults as H3VR (High, AO off by the user's wish); 4.1: no Texture Quality of the mod's own
             Log("settings: " + F45Graphics.LastApplied + "; page hook " + F45SettingsPage.HookState + "; shader bundle " + (F45Graphics.ShadersPresent ? "present" : "absent"));
-            string s0 = F45Graphics.CfgShadow.Value, t0 = F45Graphics.CfgTexture.Value; bool a0 = F45Graphics.CfgAo.Value;
-            Check("settings carry H3VR's option names and order (3.8: Low and Potato, the same as Turbo Potato, removed)",
-                  F45Graphics.ShadowNames.SequenceEqual(new[] { "Ultra", "High", "Medium", "Turbo Potato" }) &&
-                  F45Graphics.TextureNames.SequenceEqual(new[] { "Full Res", "Half Res", "Quarter Res", "Eighth Res" }) && F45Graphics.AoNames.SequenceEqual(new[] { "Off", "On" }) &&
-                  (string)F45Graphics.CfgShadow.DefaultValue == "High" && (string)F45Graphics.CfgTexture.DefaultValue == "Full Res" && (bool)F45Graphics.CfgAo.DefaultValue == false &&
-                  F45Graphics.PostNames.SequenceEqual(new[] { "H3VR2", "H3VR" }) && (string)F45Graphics.CfgPost.DefaultValue == "H3VR",
-                  $"shadow {string.Join("/", F45Graphics.ShadowNames)} (default {F45Graphics.CfgShadow.DefaultValue}), texture {string.Join("/", F45Graphics.TextureNames)} (default {F45Graphics.CfgTexture.DefaultValue}), AO default {F45Graphics.CfgAo.DefaultValue}, " +
-                  $"post-processing {string.Join("/", F45Graphics.PostNames)} (default {F45Graphics.CfgPost.DefaultValue}); now {s0}, {t0}, {a0}, {F45Graphics.CfgPost.Value}");
+            string s0 = F45Graphics.CfgShadow.Value; bool a0 = F45Graphics.CfgAo.Value;
+            bool noTexEntry = !F45Graphics.CfgShadow.ConfigFile.Keys.Any(k => k.Section == F45Graphics.Section && k.Key == "TextureQuality");
+            Check("settings carry H3VR's option names and order (3.8: Low and Potato, the same as Turbo Potato, removed; 4.1: no Texture Quality of the mod's own)",
+                  F45Graphics.ShadowNames.SequenceEqual(new[] { "Ultra", "High", "Medium", "Turbo Potato" }) && F45Graphics.AoNames.SequenceEqual(new[] { "Off", "On" }) &&
+                  (string)F45Graphics.CfgShadow.DefaultValue == "High" && (bool)F45Graphics.CfgAo.DefaultValue == false &&
+                  F45Graphics.PostNames.SequenceEqual(new[] { "H3VR2", "H3VR" }) && (string)F45Graphics.CfgPost.DefaultValue == "H3VR" && noTexEntry,
+                  $"shadow {string.Join("/", F45Graphics.ShadowNames)} (default {F45Graphics.CfgShadow.DefaultValue}), AO default {F45Graphics.CfgAo.DefaultValue}, " +
+                  $"post-processing {string.Join("/", F45Graphics.PostNames)} (default {F45Graphics.CfgPost.DefaultValue}); now {s0}, {a0}, {F45Graphics.CfgPost.Value}; " +
+                  $"a TextureQuality entry bound: {!noTexEntry}; config entries no longer read, removed this session: {Plugin.OrphansRemoved}");
 
             // the page, when a Configure app has been opened (ConfiguR builds its pages on first open)
             var apps = Resources.FindObjectsOfTypeAll<ConfiguRApp>().Where(c => c != null && c.gameObject.scene.IsValid()).ToList();
@@ -87,33 +89,30 @@ namespace Friendly45Range
                         if (kv.Key.StartsWith("recomp", StringComparison.Ordinal) && kv.Value != null) lastRecomp = Math.Max(lastRecomp, kv.Value.transform.GetSiblingIndex());
                     }
                 bool rowsAsBundle = F45SettingsPage.RowUsable(page.Shadow) == F45Shading.ShadowsAvailable && F45SettingsPage.RowUsable(page.Ao) == F45Shading.AoAvailable && F45SettingsPage.RowUsable(page.Post);
-                Check("Friendly 45 page after the Recomp pages, with its four rows (dimmed only without a usable shader bundle)",
-                      me > lastRecomp && page.Rows.Select(r => r.Key).SequenceEqual(F45SettingsPage.RowOrder) && F45SettingsPage.StepText(page.Shadow) == s0 && F45SettingsPage.StepText(page.Texture) == t0 && rowsAsBundle,
-                      $"tab index {me}, last Recomp tab {lastRecomp}; tabs {string.Join(", ", order)}; rows {string.Join(", ", page.Rows.Select(r => r.Key))}; shown '{F45SettingsPage.StepText(page.Shadow)}', '{F45SettingsPage.StepText(page.Texture)}', AO {page.Ao.IsOn}, post {page.Post?.IsOn}; " +
+                Check("F45-Redux page after the Recomp pages, with its three rows (dimmed only without a usable shader bundle; 4.1: no Texture Quality row)",
+                      me > lastRecomp && page.Rows.Select(r => r.Key).SequenceEqual(new[] { "Shadow Quality", "Ambient Occlusion", "Post Processing" }) && F45SettingsPage.StepText(page.Shadow) == s0 && rowsAsBundle,
+                      $"tab index {me}, last Recomp tab {lastRecomp}; tabs {string.Join(", ", order)}; rows {string.Join(", ", page.Rows.Select(r => r.Key))}; shown '{F45SettingsPage.StepText(page.Shadow)}', AO {page.Ao.IsOn}, post {page.Post?.IsOn}; " +
                       $"usable: shadow {F45SettingsPage.RowUsable(page.Shadow)}, AO {F45SettingsPage.RowUsable(page.Ao)}, post {F45SettingsPage.RowUsable(page.Post)} (bundle: {F45Shading.BundleState})");
             }
 
             // change each through the row's own path (the slider's value -> OnChange -> config) or, without a page, the config
-            int texBefore = b.TexturesSkip; int ti = BigTexture(b); int w0 = TexWidth(b, ti);
             void SetShadow(int i) { if (page != null) page.Shadow.GetComponentInChildren<Slider>(true).value = i; else F45Graphics.CfgShadow.Value = F45Graphics.ShadowNames[i]; }
-            void SetTexture(int i) { if (page != null) page.Texture.GetComponentInChildren<Slider>(true).value = i; else F45Graphics.CfgTexture.Value = F45Graphics.TextureNames[i]; }
             void SetAo(bool on) { if (page != null) { if (on) page.Ao.ToggleOn(); else page.Ao.ToggleOff(); } else F45Graphics.CfgAo.Value = on; }
-            SetShadow(0); SetTexture(1); SetAo(true);
+            SetShadow(0); SetAo(true);
             yield return null; yield return null;
-            int w1 = TexWidth(b, ti);
             F45Graphics.CfgShadow.ConfigFile.Reload();
-            bool persisted = F45Graphics.CfgShadow.Value == "Ultra" && F45Graphics.CfgTexture.Value == "Half Res" && F45Graphics.CfgAo.Value;
+            bool persisted = F45Graphics.CfgShadow.Value == "Ultra" && F45Graphics.CfgAo.Value;
             Check("settings change through the page, apply in the level, and persist",
-                  persisted && b.TexturesSkip == 1 && (w0 <= 0 || w1 == Math.Max(1, w0 / 2) || w0 <= 8) && F45Graphics.LastApplied.Contains("Ultra"),
-                  $"after Ultra / Half Res / On: config {F45Graphics.CfgShadow.Value}, {F45Graphics.CfgTexture.Value}, {F45Graphics.CfgAo.Value} (reloaded from {F45Graphics.CfgShadow.ConfigFile.ConfigFilePath}); " +
-                  $"level textures skip {b.TexturesSkip} (was {texBefore}), first texture {w0} -> {w1} px; applied: {F45Graphics.LastApplied}; via {(page != null ? "the page's widgets" : "the config")}");
+                  persisted && F45Graphics.LastApplied.Contains("Ultra"),
+                  $"after Ultra / On: config {F45Graphics.CfgShadow.Value}, {F45Graphics.CfgAo.Value} (reloaded from {F45Graphics.CfgShadow.ConfigFile.ConfigFilePath}); " +
+                  $"applied: {F45Graphics.LastApplied}; via {(page != null ? "the page's widgets" : "the config")}");
             var gNow = SnapGraphics();
             Check("the game's own graphics state untouched in the level", gNow.Same(graphicsInLevel), $"{gNow} (before the changes: {graphicsInLevel})");
             // back to what the player had
-            SetShadow(Math.Max(0, Array.IndexOf(F45Graphics.ShadowNames, s0))); SetTexture(Math.Max(0, Array.IndexOf(F45Graphics.TextureNames, t0))); SetAo(a0);
+            SetShadow(Math.Max(0, Array.IndexOf(F45Graphics.ShadowNames, s0))); SetAo(a0);
             yield return null; yield return null;
-            Check("settings put back", F45Graphics.CfgShadow.Value == s0 && F45Graphics.CfgTexture.Value == t0 && F45Graphics.CfgAo.Value == a0 && b.TexturesSkip == F45Graphics.TextureSkip && TexWidth(b, ti) == w0,
-                  $"{F45Graphics.CfgShadow.Value}, {F45Graphics.CfgTexture.Value}, {F45Graphics.CfgAo.Value}; first texture {TexWidth(b, ti)} px");
+            Check("settings put back", F45Graphics.CfgShadow.Value == s0 && F45Graphics.CfgAo.Value == a0,
+                  $"{F45Graphics.CfgShadow.Value}, {F45Graphics.CfgAo.Value}");
             // 3.8: every value of every row is a real step: its picture differs from its neighbor's (so an option that does
             // nothing cannot come back). The view from 60 m up behind the range shows shadows out to 320 m, the textures,
             // and the grading. By night the sun's shadows are off at every level (H3VR's night has none), so the shadow row
@@ -178,7 +177,9 @@ namespace Friendly45Range
                         }
                     return m;
                 }
-                string sv0 = F45Graphics.CfgShadow.Value, tv0 = F45Graphics.CfgTexture.Value, pv0 = F45Graphics.CfgPost.Value; bool av0 = F45Graphics.CfgAo.Value;
+                string sv0 = F45Graphics.CfgShadow.Value, pv0 = F45Graphics.CfgPost.Value; bool av0 = F45Graphics.CfgAo.Value;
+                var texSteps = new List<(string name, long world, long kept, long profiled, int rebuilt)>();
+                Texture2D keptTex = null; int keptW = 0; string texWhy = null;
                 try
                 {
                     if (!night && F45Shading.ShadowsAvailable)
@@ -192,15 +193,24 @@ namespace Friendly45Range
                         }
                         F45Graphics.CfgShadow.Value = sv0;
                     }
-                    prev = null;
-                    foreach (var n in F45Graphics.TextureNames)
+                    // 4.1: RETUBED's Texture Quality, driven through its group as RETUBED does it (offset 0..3 on the
+                    // group's value), the close view as before; the world textures are made again at each step
+                    texWhy = TextureGroupDrivable(b);
+                    if (texWhy == null)
                     {
-                        F45Graphics.CfgTexture.Value = n; for (int k = 0; k < 6; k++) yield return null;
-                        yield return StartCoroutine(ShotNear("texture_" + n.Replace(" ", "")));
-                        Compare("Texture Quality", n);
-                        texMem.Add($"{n} {Texture.currentTextureMemory / 1048576} MB (the level's own {LevelTextureBytes(b) / 1048576} MB)");
+                        prev = null;
+                        keptTex = KeptTexture(b); keptW = keptTex != null ? keptTex.width : 0;
+                        for (int lv = 0; lv < TexLevelNames.Length; lv++)
+                        {
+                            string n = TexLevelNames[lv];
+                            yield return StartCoroutine(SetTextureLevel(b, lv));
+                            yield return StartCoroutine(ShotNear("texture_" + n.Replace(" ", "")));
+                            Compare("Texture Quality (RETUBED's)", n);
+                            texSteps.Add((n, LevelTextureBytes(b, true), LevelTextureBytes(b, false), LevelTextureProfiled(b, true), b.TextureRebuilds));
+                            texMem.Add($"{n} {Texture.currentTextureMemory / 1048576} MB (the level's own {(texSteps[lv].world + texSteps[lv].kept) / 1048576} MB)");
+                        }
+                        yield return StartCoroutine(SetTextureLevel(b, 0));
                     }
-                    F45Graphics.CfgTexture.Value = tv0;
                     // 3.8.6: by night AO is not drawn (AutotestShading checks that), so its row is not compared there
                     if (F45Shading.AoAvailable && !night)
                     {
@@ -234,7 +244,8 @@ namespace Friendly45Range
                 }
                 finally
                 {
-                    F45Graphics.CfgShadow.Value = sv0; F45Graphics.CfgTexture.Value = tv0; F45Graphics.CfgAo.Value = av0; F45Graphics.CfgPost.Value = pv0;
+                    F45Graphics.CfgShadow.Value = sv0; F45Graphics.CfgAo.Value = av0; F45Graphics.CfgPost.Value = pv0;
+                    RestoreTextureGroup();
                 }
                 for (int k = 0; k < 6; k++) yield return null;
                 // a step is real when the mean luma difference is at least 0.05/255 or 0.1 % of the pixels change by more than 4/255
@@ -244,32 +255,126 @@ namespace Friendly45Range
                       $"; {(night ? "Ambient Occlusion not compared by night (not drawn: no visible effect); Post Processing" : "AO and Post Processing")} shot {(night && b.Vendo != null ? "at the Vendo and its lamp's pool (the night's light)" : "from 60 m above the range")}, with what moves by itself left out" +
                       $"{(night ? "; Shadow Quality not compared by night (no sun shadows at any level, as in H3VR)" : "")}; texture memory (all textures loaded): {string.Join(", ", texMem)}; config entries no longer read, removed this session: {Plugin.OrphansRemoved}" +
                       $"{(F45Graphics.ShadowMappedFrom != null ? $"; the config's Shadow Quality '{F45Graphics.ShadowMappedFrom}' was read as Turbo Potato" : "")} (pass: every step at least 0.05/255 mean, or 0.1 % of pixels over 4/255, or 0.5 % of the lit pixels by 2/255 and 5 % or more)");
+                // 4.1: the world textures follow the group's offset, each step about a quarter of the one before (137 of
+                // the 146 textures: about 486 / 122 / 30 / 8 MB; 3.8's own row gave the level 491 / 123 / 31 / 8 MB with
+                // every texture in it), and the 9 protected ones (about 5 MB: the thrower panel's atlas and buttons, the
+                // particle sheets, and the one-mip town picture) keep their size
+                if (texWhy != null)
+                    Log("textures: RETUBED's Texture Quality not driven here: " + texWhy);
+                else
+                {
+                    bool falls = texSteps.Count == 4 && texSteps[0].world > 0;
+                    for (int k = 1; k < texSteps.Count && falls; k++)
+                    {
+                        double r = (double)texSteps[k].world / Math.Max(1, texSteps[k - 1].world);
+                        falls &= r >= 0.15 && r <= 0.35;
+                    }
+                    bool keptSame = keptTex != null && b.TextureAt(KeptIndex(b)) == keptTex && keptTex.width == keptW && keptTex.activeMipmapLimit == 0 &&
+                                    texSteps.All(x => x.kept == texSteps[0].kept);
+                    bool backFull = b.TexturesOffset == texGroupStart && LevelTextureBytes(b, true) == texSteps[0].world;
+                    Check("the level's world textures follow RETUBED's Texture Quality group; a protected texture keeps its size",
+                          falls && keptSame && backFull && texSteps.Last().rebuilt >= 3,
+                          string.Join("; ", texSteps.Select(x => $"{x.name}: world {x.world / 1048576.0:F0} MB (Unity's count {x.profiled / 1048576.0:F0} MB), kept at full size {x.kept / 1048576.0:F1} MB")) +
+                          $"; {b.WorldTextureCount} world textures of {b.TextureCount}; protected '{(keptTex != null ? keptTex.name : "none")}' {keptW} px, now {(keptTex != null ? keptTex.width + " px, limit " + keptTex.activeMipmapLimit : "-")}; " +
+                          $"rebuilds {texSteps.LastOrDefault().rebuilt} (last: {b.LastTextureRebuild}); back at the start offset {texGroupStart}: {backFull} " +
+                          "(pass: each step 0.15 to 0.35 of the one before, the protected texture the same object and size, the start offset back)");
+                }
             }
             // shadows, SSAO, and post-processing are exercised in their own stage (AutotestShading.cs)
             Log("shadows and SSAO: shader bundle " + F45Shading.BundleState);
         }
 
-        /// <summary>3.8.5: the level's own textures as they are now (each mip level's size for its format, summed): the
-        /// figure 3.8.2 printed was the build-time total, the same at every Texture Quality value</summary>
-        static long LevelTextureBytes(LevelBuilder b)
+        /// <summary>RETUBED's names for its Texture Quality steps: the group's offset 0, 1, 2, 3 above its start</summary>
+        internal static readonly string[] TexLevelNames = { "Full Res", "Half Res", "Quarter Res", "Eighth Res" };
+        static TextureMipmapLimitSettings? texGroupStartSettings;
+        static int texGroupStart = int.MinValue;
+
+        /// <summary>null when the test can drive RETUBED's group, else why not. RETUBED writes the group every frame while
+        /// the player's own Texture Quality is not Full Res (RecompGraphics.Apply), so it is driven only from Full Res.</summary>
+        static string TextureGroupDrivable(LevelBuilder b)
+        {
+            if (!F45Textures.Available) return "no group " + F45Textures.Group + " (" + F45Textures.State + "); the level's textures are at full size";
+            if (b.TexturesOffset == int.MinValue) return "the level's textures were not made in the group (" + F45Textures.State + ")";
+            int now = F45Textures.Offset();
+            if (now != 0) return $"the group's offset is {now}: the player's RETUBED Texture Quality is not Full Res, and RETUBED holds it every frame (set it to Full Res for this check)";
+            return null;
+        }
+
+        /// <summary>RETUBED's group at its start offset + level, as its Texture Quality row sets it; waits (up to 5 s) until
+        /// the level has made its world textures again at that offset</summary>
+        internal static IEnumerator SetTextureLevel(LevelBuilder b, int level)
+        {
+            if (!F45Textures.Available) yield break;
+            if (texGroupStartSettings == null)
+            {
+                texGroupStartSettings = QualitySettings.GetTextureMipmapLimitSettings(F45Textures.Group);
+                texGroupStart = texGroupStartSettings.Value.limitBias;
+            }
+            var start = texGroupStartSettings.Value;
+            var want = level > 0 ? new TextureMipmapLimitSettings { limitBiasMode = TextureMipmapLimitBiasMode.OffsetGlobalLimit, limitBias = start.limitBias + level } : start;
+            var now = QualitySettings.GetTextureMipmapLimitSettings(F45Textures.Group);
+            if (now.limitBias != want.limitBias || now.limitBiasMode != want.limitBiasMode)
+                QualitySettings.SetTextureMipmapLimitSettings(F45Textures.Group, want);
+            float t0 = Time.realtimeSinceStartup;
+            while (b != null && b.TexturesOffset != int.MinValue && b.TexturesOffset != want.limitBias && Time.realtimeSinceStartup - t0 < 5f) yield return null;
+            for (int k = 0; k < 6; k++) yield return null;
+        }
+
+        internal static void RestoreTextureGroup()
+        {
+            try { if (texGroupStartSettings != null) QualitySettings.SetTextureMipmapLimitSettings(F45Textures.Group, texGroupStartSettings.Value); }
+            catch (Exception) { }
+            texGroupStartSettings = null;
+        }
+
+        /// <summary>the level's own textures as uploaded now (each mip level from the texture's active mipmap limit on,
+        /// sized for its format, summed): world (in RETUBED's group) or the rest (kept at full size). 3.8.5's figure
+        /// counted every level of every texture; 4.1: Unity keeps a texture's full size and mip count and leaves out the
+        /// top levels by its active limit</summary>
+        static long LevelTextureBytes(LevelBuilder b, bool world)
         {
             long sum = 0;
             for (int i = 0; i < b.TextureCount; i++)
             {
                 var t = b.TextureAt(i);
-                if (t == null) continue;
-                for (int m = 0; m < t.mipmapCount; m++)
+                bool isWorld = b.WorldTextures != null && i < b.WorldTextures.Length && b.WorldTextures[i];
+                if (t == null || isWorld != world) continue;
+                int from = Math.Min(Math.Max(0, t.activeMipmapLimit), Math.Max(0, t.mipmapCount - 1));
+                for (int m = from; m < t.mipmapCount; m++)
                     sum += UnityEngine.Experimental.Rendering.GraphicsFormatUtility.ComputeMipmapSize(Math.Max(1, t.width >> m), Math.Max(1, t.height >> m), t.graphicsFormat);
             }
             return sum;
         }
 
-        static int BigTexture(LevelBuilder b)
+        /// <summary>the same textures as Unity's memory profiler counts them (for the log)</summary>
+        static long LevelTextureProfiled(LevelBuilder b, bool world)
         {
-            for (int i = 0; i < b.TextureCount; i++) { var t = b.TextureAt(i); if (t != null && t.width >= 256) return i; }
-            return -1;
+            long sum = 0;
+            for (int i = 0; i < b.TextureCount; i++)
+            {
+                var t = b.TextureAt(i);
+                bool isWorld = b.WorldTextures != null && i < b.WorldTextures.Length && b.WorldTextures[i];
+                if (t != null && isWorld == world) sum += UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(t);
+            }
+            return sum;
         }
 
-        static int TexWidth(LevelBuilder b, int i) { var t = b.TextureAt(i); return t != null ? t.width : -1; }
+        /// <summary>a protected texture to watch: the largest one not in the group (the thrower panel's atlas or a particle
+        /// sheet)</summary>
+        static int KeptIndex(LevelBuilder b)
+        {
+            int best = -1; long area = 0;
+            for (int i = 0; i < b.TextureCount; i++)
+            {
+                var t = b.TextureAt(i);
+                bool isWorld = b.WorldTextures != null && i < b.WorldTextures.Length && b.WorldTextures[i];
+                if (t == null || isWorld) continue;
+                long a = (long)t.width * t.height;
+                if (a > area) { area = a; best = i; }
+            }
+            return best;
+        }
+
+        static Texture2D KeptTexture(LevelBuilder b) => b.TextureAt(KeptIndex(b));
     }
 }

@@ -2,9 +2,9 @@
 
     python package.py [--out <folder>]
 
-Takes the release build of the plugin (build\\release\\Friendly45Range.dll: tools\\build.py --release), the shader bundle
-(build\\friendly45_shaders.bundle), the extractor (tools\\extract_friendly45.py and tools\\f45x\\*.py), and README.md, and
-writes dist\\<Author>-Friendly_45_Range-<version>.zip with a manifest.json. The version is Plugin.Version in
+Takes the release build of the plugin (build\\release\\F45Redux.dll: tools\\build.py --release), the shader bundle
+(build\\f45redux_shaders.bundle), the extractor (tools\\extract_f45.py and tools\\f45x\\*.py), and README.md, and
+writes dist\\<Author>-F45_Redux-<version>.zip with a manifest.json. The version is Plugin.Version in
 src\\Plugin.cs. The zip is the same, byte for byte, for the same files: entries in a fixed order, with fixed dates and
 permissions.
 
@@ -22,10 +22,13 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, ".."))
 AUTHOR = "H3VR2"                       # the first part of the zip's name
-PACKAGE = "Friendly_45_Range"          # the manifest's name: the Mods page shows "Friendly 45 Range"
-DESCRIPTION = "H3VR's Friendly 45 Range and Spooky 45 Range as sandbox levels, converted from your own H3VR install."
-DLL = "Friendly45Range.dll"
-BUNDLE = "friendly45_shaders.bundle"
+PACKAGE = "F45_Redux"                  # the zip's name part: no hyphen, because RETUBED's mod manager reads the zip's
+                                       # name as Author-Name-Version (modman.THUNDERSTORE_NAME)
+NAME = "F45-Redux"                     # the manifest's name: the Mods page shows it (underscores as spaces) and makes
+                                       # the folder from it, plugins\H3VR2-F45-Redux
+DESCRIPTION = "H3VR's Friendly 45 Range and Spooky 45 Range as sandbox levels, and its Thing Flinger in the Vendo, converted from your own H3VR install."
+DLL = "F45Redux.dll"
+BUNDLE = "f45redux_shaders.bundle"
 STAMP = (2026, 1, 1, 0, 0, 0)         # every entry's date, so that the zip only changes when a file does
 
 
@@ -48,7 +51,7 @@ def files(build):
     for n in ("LICENSE", "LICENSE.md", "LICENSE.txt", "NOTICE", "NOTICE.md", "NOTICE.txt"):
         if os.path.isfile(os.path.join(ROOT, n)):
             out.append((n, os.path.join(ROOT, n)))
-    out.append(("tools/extract_friendly45.py", os.path.join(HERE, "extract_friendly45.py")))
+    out.append(("tools/extract_f45.py", os.path.join(HERE, "extract_f45.py")))
     for p in sorted(glob.glob(os.path.join(HERE, "f45x", "*.py"))):
         out.append(("tools/f45x/" + os.path.basename(p), p))
     return out
@@ -74,7 +77,7 @@ def check(build, ver):
 
 
 def manifest(ver):
-    return json.dumps({"name": PACKAGE, "version_number": ver, "description": DESCRIPTION, "dependencies": []},
+    return json.dumps({"name": NAME, "version_number": ver, "description": DESCRIPTION, "dependencies": []},
                       indent=2) + "\n"
 
 

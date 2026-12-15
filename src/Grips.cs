@@ -1,4 +1,4 @@
-// Friendly 45 Range: grab points and hand poses for the pickup props (Revision 2.9, notes/DESIGN.md).
+// F45-Redux: grab points and hand poses for the pickup props (Revision 2.9, notes/DESIGN.md).
 // H3VR2 holds an item by a GrabPoint (Footlong.GrabPoint, a child of the item registered with its Interactable): the
 // hand's palm is put on grabPoint * GetPalmHoldPose(hand) ("Wrist" pose matching), which is the palm of the grab
 // point's HandPoseAsset (left and right poses authored per asset) after the shape's offset; HandAnimator.SetGrab shows
@@ -22,7 +22,7 @@ using Footlong.Content;
 
 using UnityEngine;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     /// <summary>one prop's grip, as built from its recipe</summary>
     public class GripEntry
@@ -187,17 +187,23 @@ namespace Friendly45Range
         {
             Events.Add(s);
             if (Events.Count > 200) Events.RemoveAt(0);
-            Plugin.Log.LogInfo("[Friendly45] grips: " + s);
+            Plugin.Log.LogInfo("[F45] grips: " + s);
         }
 
         // ------------------------------------------------------------------------------------------------ setup
-        internal static void Setup(LevelBuilder b, SceneData data, byte[] bin)
+        /// <summary>bin: the whole meshes.bin (a level), or null for 4.2's Thing Flinger kit, whose meshes are read one by
+        /// one (LevelBuilder.MeshBlob). expect: prop ids whose grips are made now although none of them exists yet (the
+        /// kit's clay pigeons, made only when the thrower throws them)</summary>
+        internal static void Setup(LevelBuilder b, SceneData data, byte[] bin, IEnumerable<string> expect = null)
         {
             var g = b.gameObject.AddComponent<F45Grips>();
             Current = g;
+            if (expect != null) foreach (var id in expect) g.expected.Add(id);
             try { g.Init(b, data, bin); }
-            catch (Exception e) { Plugin.Log.LogError("[Friendly45] grips: " + e); }
+            catch (Exception e) { Plugin.Log.LogError("[F45] grips: " + e); }
         }
+
+        readonly HashSet<string> expected = new HashSet<string>();
 
         void Init(LevelBuilder lb, SceneData data, byte[] bin)
         {
@@ -215,11 +221,14 @@ namespace Friendly45Range
                 {
                     if (ri.body_path != prop.path || ri.hidden || ri.mesh < 0 || ri.space != "body" || (ri.mask & b.Mask) == 0) continue;
                     var m = data.meshes[ri.mesh];
+                    byte[] buf = bin; long start = m.off;
+                    if (buf == null) { buf = b.MeshBlob(ri.mesh); start = 0; }
+                    if (buf == null) continue;
                     for (int i = 0; i < m.v; i++)
                     {
-                        long o = m.off + 12L * i;
-                        if (o + 12 > bin.Length) break;
-                        pts.Add(new Vector3(BitConverter.ToSingle(bin, (int)o), BitConverter.ToSingle(bin, (int)o + 4), BitConverter.ToSingle(bin, (int)o + 8)));
+                        long o = start + 12L * i;
+                        if (o + 12 > buf.Length) break;
+                        pts.Add(new Vector3(BitConverter.ToSingle(buf, (int)o), BitConverter.ToSingle(buf, (int)o + 4), BitConverter.ToSingle(buf, (int)o + 8)));
                     }
                 }
                 if (pts.Count < 4) { Note($"{r.Id}: no mesh to measure; free hold"); continue; }
@@ -235,6 +244,7 @@ namespace Friendly45Range
         IEnumerable<string> Ids()
         {
             var have = new HashSet<string>(registered.Where(g => g != null && g.PropId != null).Select(g => g.PropId));
+            have.UnionWith(expected);
             return have.Where(id => Recipes.Any(r => r.Id == id));
         }
 
@@ -1099,7 +1109,7 @@ namespace Friendly45Range
                 FitSideGrips();
                 foreach (var g in pending.ToList()) if (g == null) pending.Remove(g); else if (g.Interactable == null || !g.Interactable.IsBeingHeld) OnDropped(g);
             }
-            catch (Exception e) { Plugin.Log.LogWarning("[Friendly45] grips: " + e.Message); }
+            catch (Exception e) { Plugin.Log.LogWarning("[F45] grips: " + e.Message); }
         }
 
         internal string PoseNameOf(string id) => inUse.TryGetValue(id, out var st) && st.Source != null ? st.Source.mainPose.name : null;
@@ -1119,11 +1129,11 @@ namespace Friendly45Range
                     }
                     if (bw.Handle != null) { bw.Handle.Release(); bw.Handle = null; n++; }
                 }
-                catch (Exception e) { Plugin.Log.LogWarning("[Friendly45] grips: releasing " + bw.Item + ": " + e.Message); }
+                catch (Exception e) { Plugin.Log.LogWarning("[F45] grips: releasing " + bw.Item + ": " + e.Message); }
             }
             borrows.Clear();
             if (Current == this) Current = null;
-            Plugin.Log.LogInfo($"[Friendly45] grips: {n} borrowed item prefab(s) released");
+            Plugin.Log.LogInfo($"[F45] grips: {n} borrowed item prefab(s) released");
         }
     }
 }

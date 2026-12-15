@@ -1,10 +1,10 @@
-"""Compile the Friendly 45 Range plugin (src\\*.cs) into Friendly45Range.dll with RETUBED's bundled compiler, against a
+"""Compile the F45-Redux plugin (src\\*.cs) into F45Redux.dll with RETUBED's bundled compiler, against a
 game's managed assemblies and BepInEx - the same way RETUBED builds its own test plugin (recomp/player/build_modtest.py).
 
     python build.py --game <RETUBED game folder, or its RETUBED_Data\\Managed> --bepinex <BepInEx folder>
                     --roslyn <folder with csc.dll> --dotnet <dotnet.exe> [--release] [--out <dir>]
 
-The developer build goes to build\\Friendly45Range.dll. --release makes the players' build in build\\release: it defines
+The developer build goes to build\\F45Redux.dll. --release makes the players' build in build\\release: it defines
 RELEASE and leaves out the self-test and benchmark (src\\Autotest*.cs). tools\\package.py zips the release build.
 
 In a RETUBED release: --game <release>\\recompdata\\game, --bepinex <release>\\recompdata\\mods\\BepInEx,
@@ -21,7 +21,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.normpath(os.path.join(HERE, "..", "src"))
-NAME = "Friendly45Range"
+NAME = "F45Redux"
 
 
 def is_managed(path):

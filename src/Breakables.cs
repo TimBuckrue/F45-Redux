@@ -1,4 +1,4 @@
-// Friendly 45 Range: H3VR's breakable props, re-running H3VR's own rules with the data the extractor read from the
+// F45-Redux: H3VR's breakable props, re-running H3VR's own rules with the data the extractor read from the
 // player's H3VR install (cache "breakables"):
 //   F45Shatter   FistVR.UberShatterable: integrity, per-class damage multipliers and cut-offs (projectile, melee,
 //                explosive, collision), the collision rule, Shatter (Core off, collider off, shards on with H3VR's
@@ -11,7 +11,7 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     public enum F45DamageClass { Abstract, Projectile, Explosive, Melee, Environment }
 
@@ -77,10 +77,10 @@ namespace Friendly45Range
             if (PassThrough.Count > 0 && d.Class == F45DamageClass.Explosive) pending = d.Copy();
             else if (PassThrough.Count > 0 && broke && d.Class == F45DamageClass.Melee) pending = d.Copy();
             // a shattered object is switched off (its Core is all there was): the builder runs the pass-through for it
-            if (pending != null && Shattered && !isActiveAndEnabled && LevelBuilder.Current != null)
+            if (pending != null && Shattered && !isActiveAndEnabled && LevelBuilder.Active != null)
             {
                 var p0 = pending; pending = null;
-                LevelBuilder.Current.StartCoroutine(PassOn(p0));
+                LevelBuilder.Active.StartCoroutine(PassOn(p0));
             }
         }
 
@@ -166,7 +166,7 @@ namespace Friendly45Range
             foreach (var s in Shards)
             {
                 if (s == null) continue;
-                s.transform.SetParent(LevelBuilder.Current != null ? LevelBuilder.Current.BodyRoot : null, true);
+                s.transform.SetParent(LevelBuilder.Active != null ? LevelBuilder.Active.BodyRoot : null, true);
                 s.SetActive(true);
                 var srb = s.GetComponent<Rigidbody>();
                 if (srb == null) continue;

@@ -1,4 +1,4 @@
-"""Compare two Friendly 45 benchmark runs (the self-test's -f45-bench output; notes/DESIGN.md 3.8).
+"""Compare two F45-Redux benchmark runs (the self-test's -f45-bench output; notes/DESIGN.md 3.8).
 
     python bench_compare.py <before folder> <after folder> [--level day|night] [--pictures-only] [--within <config_a> <config_b>]
 

@@ -2,9 +2,9 @@
 // [BepInPlugin] in Plugin.cs, the description and author from here.
 using System.Reflection;
 
-[assembly: AssemblyTitle(Friendly45Range.Plugin.Name)]
-[assembly: AssemblyProduct(Friendly45Range.Plugin.Name)]
-[assembly: AssemblyDescription("H3VR's Friendly 45 Range and Spooky 45 Range as sandbox levels, converted from your own H3VR install.")]
+[assembly: AssemblyTitle(F45Redux.Plugin.Name)]
+[assembly: AssemblyProduct(F45Redux.Plugin.Name)]
+[assembly: AssemblyDescription("H3VR's Friendly 45 Range and Spooky 45 Range as sandbox levels, and its Thing Flinger in the Vendo, converted from your own H3VR install.")]
 [assembly: AssemblyCompany("TimBuckrue")]
-[assembly: AssemblyVersion(Friendly45Range.Plugin.Version + ".0")]
-[assembly: AssemblyInformationalVersion(Friendly45Range.Plugin.Version)]
+[assembly: AssemblyVersion(F45Redux.Plugin.Version + ".0")]
+[assembly: AssemblyInformationalVersion(F45Redux.Plugin.Version)]

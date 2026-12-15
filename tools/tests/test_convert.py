@@ -13,8 +13,8 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _env  # noqa: E402
 
-SCRIPT = os.path.join(_env.ROOT, "tools", "extract_friendly45.py")
-SOURCES = ("CacheStore.cs", "Converter.cs", "ProgressRelay.cs", "CacheModel.cs")
+SCRIPT = os.path.join(_env.ROOT, "tools", "extract_f45.py")
+SOURCES = ("CacheStore.cs", "Converter.cs", "ProgressRelay.cs", "CacheModel.cs", "Rename.cs")
 
 
 @unittest.skipUnless(_env.retubed() and _env.python(), "set F45_RETUBED (see _env.py)")
@@ -45,9 +45,9 @@ class ConvertTest(unittest.TestCase):
         bep = self.bepinex("notfound")
         r = self.run_first_start(bep, "--no-steam", "--expect", "2")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("Friendly 45 needs H3VR installed from Steam. It was not found.", r.stdout)
+        self.assertIn("F45-Redux needs H3VR installed from Steam. It was not found.", r.stdout)
         self.assertEqual(r.stdout.count("[Error"), 1)
-        self.assertFalse(os.path.isdir(os.path.join(bep, "cache", "Friendly45Range")))
+        self.assertFalse(os.path.isdir(os.path.join(bep, "cache", "F45Redux")))
         self.assertEqual([n for n in os.listdir(os.path.join(bep, "cache")) if ".new-" in n], [])
 
     def test_wrong_folder_in_the_settings(self):
@@ -56,6 +56,24 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("is not an H3VR install", r.stdout)
         self.assertIn("Set its folder in the mod's settings", r.stdout)
+
+    def test_cache_of_the_old_name_is_moved_not_converted(self):
+        bep = self.bepinex("renamed")
+        old = os.path.join(bep, "cache", "Friendly45Range")                   # 4.0 and 4.1: the mod's old name
+        os.makedirs(old)
+        with open(os.path.join(old, "manifest.json"), "w") as f:
+            json.dump({"format": 7, "extractor": "2.10.0", "complete": True, "total_bytes": 0, "files": {}}, f)
+        with open(old + ".extract_log.txt", "w") as f:
+            f.write("an old failure")
+        open(old + ".lock", "w").close()
+        r = self.run_first_start(bep)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Moved the converted levels from " + old, r.stdout)
+        self.assertIn("the cache is good", r.stdout)
+        new = os.path.join(bep, "cache", "F45Redux")
+        self.assertTrue(os.path.isfile(os.path.join(new, "manifest.json")))
+        self.assertTrue(os.path.isfile(new + ".extract_log.txt"))
+        self.assertFalse(os.path.exists(old) or os.path.exists(old + ".lock") or os.path.exists(old + ".extract_log.txt"))
 
     @unittest.skipUnless(os.environ.get("F45_FULL") == "1", "set F45_FULL=1 for the full conversion (about 80 s)")
     def test_full_first_start_over_an_old_cache(self):
@@ -68,7 +86,7 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("Moved the converted levels", r.stdout)
         self.assertIn("older version of the mod", r.stdout)
-        self.assertIn("Friendly 45 is ready.", r.stdout)
+        self.assertIn("F45-Redux is ready.", r.stdout)
         self.assertIn("no leftovers", r.stdout)
         progress = [ln for ln in r.stdout.splitlines() if "Converting the levels:" in ln]
         self.assertTrue(10 <= len(progress) <= 60, len(progress))

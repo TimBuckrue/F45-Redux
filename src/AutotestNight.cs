@@ -13,7 +13,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     public partial class Autotest
     {
@@ -181,23 +181,29 @@ namespace Friendly45Range
             }
             else Check("night ambient is H3VR's stored probe x1, as Unity shades it", false, "no stored night probe in the cache");
 
-            // ---- the lamp: H3VR's spot with H3VR's values (position: in front of the Vendo, height and aim kept)
+            // ---- the lamp: H3VR's spot with H3VR's values. 3.8.14 (the user's choice): it hangs on the Vendo's center line,
+            // 1.86 m up and 0.57 m in front, pointing down and a little forward (LevelBuilder.LampFromVendo, LampAimFromVendo),
+            // no longer at H3VR's height and aim. 4.2: 0.57 m is where it always ended up (4.1's check expected 0.297 m, the
+            // point before an older step pushed it forward to the Vendo's face plus 0.25 m: 273 mm, straight ahead)
             var src = b.LampSource;
             if (lamp == null || src == null) Check("the Vendo lamp: H3VR's night spot with H3VR's values", false, "no lamp in the night level");
             else
             {
                 var c0 = Env.Col(src.color);
                 var f0 = Env.V3(src.forward);
-                float aim = f0.sqrMagnitude > 1e-6f ? Vector3.Angle(lamp.transform.forward, f0) : 0f;
-                float dy = Mathf.Abs(lamp.transform.position.y - Env.V3(src.pos).y);
+                var pv = b.PlacedVendo;
+                var wantPos = pv != null ? pv.TransformPoint(LevelBuilder.LampFromVendo) : Vector3.positiveInfinity;
+                var wantAim = pv != null ? pv.TransformDirection(LevelBuilder.LampAimFromVendo).normalized : Vector3.zero;
+                float aim = pv != null ? Vector3.Angle(lamp.transform.forward, wantAim) : 180f;
+                float off = pv != null ? Vector3.Distance(lamp.transform.position, wantPos) : float.PositiveInfinity;
                 bool same = lamp.type == LightType.Spot && src.type == "spot" && Mathf.Abs(lamp.intensity - src.intensity) < 1e-4f && Mathf.Abs(lamp.range - src.range) < 1e-3f &&
-                            Mathf.Abs(lamp.spotAngle - src.spotAngle) < 0.01f && Mathf.Abs(lamp.color.r - c0.r) + Mathf.Abs(lamp.color.g - c0.g) + Mathf.Abs(lamp.color.b - c0.b) < 0.003f && aim < 0.5f && dy < 0.005f;
+                            Mathf.Abs(lamp.spotAngle - src.spotAngle) < 0.01f && Mathf.Abs(lamp.color.r - c0.r) + Mathf.Abs(lamp.color.g - c0.g) + Mathf.Abs(lamp.color.b - c0.b) < 0.003f && aim < 0.5f && off < 0.005f;
                 var v = b.Vendo != null ? b.Vendo.transform : null;
                 string where = v != null ? $"{Vector3.Dot(lamp.transform.position - v.position, v.forward):F2} m in front of the Vendo's origin, {lamp.transform.position.y - v.position.y:F2} m above it" : "no Vendo";
-                Check("the Vendo lamp: H3VR's night spot with H3VR's values", same,
+                Check("the Vendo lamp: H3VR's night spot with H3VR's values, hung in front of the Vendo (3.8.14)", same,
                       $"H3VR: {src.name} {src.type}, intensity {src.intensity}, range {src.range}, angle {src.spotAngle}, color {c0}, aim {f0}, height {Env.V3(src.pos).y:F2}; " +
-                      $"here: {lamp.type}, intensity {lamp.intensity}, range {lamp.range}, angle {lamp.spotAngle} (inner {lamp.innerSpotAngle}: URP's cone edge, H3VR used a cookie), color {lamp.color}, aim {lamp.transform.forward} ({aim:F1} deg off), " +
-                      $"at {lamp.transform.position} ({where}); shadows: none yet (H3VR's: soft, High)");
+                      $"here: {lamp.type}, intensity {lamp.intensity}, range {lamp.range}, angle {lamp.spotAngle} (inner {lamp.innerSpotAngle}: URP's cone edge, H3VR used a cookie), color {lamp.color}, aim {lamp.transform.forward} ({aim:F1} deg off the Vendo's lamp aim), " +
+                      $"at {lamp.transform.position} ({where}, {off * 1000f:F1} mm off the Vendo's lamp point); shadows: none yet (H3VR's: soft, High)");
             }
             Log("night: " + PipelineFacts());
             Log("night: lamp " + LightFacts(lamp));
@@ -443,11 +449,11 @@ namespace Friendly45Range
             }
         }
 
-        // after the return to the Hub: the lamp went with the level (no Friendly 45 light anywhere)
+        // after the return to the Hub: the lamp went with the level (no light of the mod anywhere)
         void LampGoneCheck()
         {
             var left = FindObjectsByType<Light>(FindObjectsInactive.Include, FindObjectsSortMode.None).Where(l => l != null && l.name.StartsWith("F45 ", StringComparison.Ordinal)).Select(l => l.name).ToList();
-            Check("the Vendo lamp (and every Friendly 45 light) gone in the Hub", left.Count == 0, left.Count == 0 ? "none left" : "still there: " + string.Join(", ", left));
+            Check("the Vendo lamp (and every light of the mod) gone in the Hub", left.Count == 0, left.Count == 0 ? "none left" : "still there: " + string.Join(", ", left));
         }
     }
 }

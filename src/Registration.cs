@@ -10,12 +10,13 @@ using Footlong;
 using Footlong.Content;
 using UnityEngine;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     internal static class Registration
     {
         // the borrowed scene: Sandbox_IndoorRange (its SceneDef guid; footlong.base catalog -> footlong.base_Sandbox_IndoorRange)
         internal const string BorrowedGuid = "9970b863e61673f4cb1a96a8180fdb72";
+        // the content ids (the module, RefIds, and def names) keep the mod's old name: scene saves refer to the levels by them
         internal const string Module = "friendly45.retubed";
         internal const string SandboxModeRef = "extref://footlong.base/GameMode/Sandbox";
         internal static readonly string[] Variants = { "day", "night" };
@@ -39,7 +40,8 @@ namespace Friendly45Range
         {
             using (var md5 = MD5.Create())
             {
-                var b = md5.ComputeHash(Encoding.UTF8.GetBytes(Plugin.Guid + "/" + variant));
+                // from the GUID of 1.0 to 4.1, kept in 4.2: the vault matches scene saves by these guids
+                var b = md5.ComputeHash(Encoding.UTF8.GetBytes(OldName.Guid + "/" + variant));
                 var sb = new StringBuilder();
                 foreach (var x in b) sb.Append(x.ToString("x2"));
                 return sb.ToString();
@@ -74,14 +76,14 @@ namespace Friendly45Range
                 if (!byGuid.Contains(BorrowedGuid))
                 {
                     LastError = "the Indoor Range scene (" + BorrowedGuid + ") is not in the content catalog";
-                    Plugin.Log.LogError("[Friendly45] cannot register the levels: " + LastError);
+                    Plugin.Log.LogError("[F45] cannot register the levels: " + LastError);
                     return;
                 }
                 var sandbox = ExternalReference<GameModeDef>.Create(SandboxModeRef).GetAsset();
                 if (sandbox == null)
                 {
                     LastError = "no Sandbox game mode (" + SandboxModeRef + ")";
-                    Plugin.Log.LogError("[Friendly45] cannot register the levels: " + LastError);
+                    Plugin.Log.LogError("[F45] cannot register the levels: " + LastError);
                     return;
                 }
                 if (!byType.TryGetValue(typeof(SceneDef), out var list))
@@ -113,12 +115,14 @@ namespace Friendly45Range
                     byExt[def.RefId.RefId] = def;
                 }
                 Registrations++;
-                Plugin.Log.LogInfo($"[Friendly45] registered '{Defs["day"].Name}' and '{(Defs.ContainsKey("night") ? Defs["night"].Name : "-")}' as sandbox levels (content init #{Registrations})");
+                Plugin.Log.LogInfo($"[F45] registered '{Defs["day"].Name}' and '{(Defs.ContainsKey("night") ? Defs["night"].Name : "-")}' as sandbox levels (content init #{Registrations})");
+                // 4.2: the Thing Flinger in the Vendo (its own errors leave the levels registered)
+                VendoFlinger.Register(byType, byExt);
             }
             catch (Exception e)
             {
                 LastError = e.Message;
-                Plugin.Log.LogError("[Friendly45] registering the levels failed: " + e);
+                Plugin.Log.LogError("[F45] registering the levels failed: " + e);
             }
         }
 
@@ -157,7 +161,7 @@ namespace Friendly45Range
             }
             catch (Exception e)
             {
-                Plugin.Log.LogWarning("[Friendly45] adding the levels to the open sandbox panel: " + e.Message);
+                Plugin.Log.LogWarning("[F45] adding the levels to the open sandbox panel: " + e.Message);
                 return -1;
             }
         }
@@ -168,18 +172,18 @@ namespace Friendly45Range
             {
                 if (string.IsNullOrEmpty(text.thumbnail)) return null;
                 var bytes = File.ReadAllBytes(Path.Combine(Plugin.CacheDir, text.thumbnail));
-                var tex = new Texture2D(2, 2, TextureFormat.RGBA32, true) { name = "Friendly45 thumbnail " + v };
+                var tex = new Texture2D(2, 2, TextureFormat.RGBA32, true) { name = "F45 thumbnail " + v };
                 if (!ImageConversion.LoadImage(tex, bytes, false)) return null;
                 tex.hideFlags = HideFlags.DontUnloadUnusedAsset;
                 tex.wrapMode = TextureWrapMode.Clamp;
                 var s = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), 100f, 0, SpriteMeshType.FullRect);
-                s.name = "Friendly45 " + v;
+                s.name = "F45 " + v;
                 s.hideFlags = HideFlags.DontUnloadUnusedAsset;
                 return s;
             }
             catch (Exception e)
             {
-                Plugin.Log.LogWarning("[Friendly45] thumbnail for " + v + " not loaded: " + e.Message);
+                Plugin.Log.LogWarning("[F45] thumbnail for " + v + " not loaded: " + e.Message);
                 return null;
             }
         }

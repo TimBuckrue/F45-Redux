@@ -1,4 +1,4 @@
-// Friendly 45 Range: H3VR's particle effects (dust puffs, clay and wood chips, soda spray and mist) rebuilt with Unity's
+// F45-Redux: H3VR's particle effects (dust puffs, clay and wood chips, soda spray and mist) rebuilt with Unity's
 // ParticleSystem from the modules the extractor read (curves and gradients as data). Mesh particles use the level's own
 // Footlong Standard materials (the chips are lit like the pots and standees); billboards use a particle shader the game
 // has loaded (see ParticleShader), tinted as H3VR's legacy particle shaders tint (2 x tint x vertex color x texture).
@@ -8,7 +8,7 @@ using Newtonsoft.Json.Linq;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     internal static class F45Fx
     {
@@ -72,7 +72,7 @@ namespace Friendly45Range
             {
                 _particleShader = Template.shader;
                 ParticleShaderName = $"{Template.shader.name} (material '{Template.name}' of the game's '{from}' cloned; {(alpha != null ? "alpha-blended" : "not alpha-blended")}; keywords [{string.Join(" ", Template.shaderKeywords)}]; camera fade, soft particles, distortion, flipbook blending, and color modes switched off in the copies)";
-                Plugin.Log.LogInfo("[Friendly45] particle shader: " + ParticleShaderName);
+                Plugin.Log.LogInfo("[F45] particle shader: " + ParticleShaderName);
                 return _particleShader;
             }
             // the render pipeline's own default particle material (what H3VR2's ParticleSystems fall back to)

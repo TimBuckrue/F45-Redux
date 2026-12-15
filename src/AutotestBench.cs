@@ -28,7 +28,7 @@ using UnityEngine.Profiling;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     public partial class Autotest
     {
@@ -124,8 +124,11 @@ namespace Friendly45Range
             string picDir = Path.Combine(_out, "bench");
             if (pictures) Directory.CreateDirectory(picDir);
 
-            // ---- settings: one at a time from H3VR's defaults (High shadows, AO off, H3VR grading, Full Res textures)
-            string s0 = F45Graphics.CfgShadow.Value, t0 = F45Graphics.CfgTexture.Value, p0 = F45Graphics.CfgPost.Value; bool a0 = F45Graphics.CfgAo.Value;
+            // ---- settings: one at a time from H3VR's defaults (High shadows, AO off, H3VR grading, Full Res textures).
+            // 4.1: the tex_* rows set RETUBED's Texture Quality group (the mod has no texture setting of its own); they are
+            // left out when the group cannot be driven here (no group, or the player's RETUBED setting is not Full Res)
+            string s0 = F45Graphics.CfgShadow.Value, p0 = F45Graphics.CfgPost.Value; bool a0 = F45Graphics.CfgAo.Value;
+            string texWhy = TextureGroupDrivable(b);
             var configs = new List<BenchConfig>
             {
                 new BenchConfig("base", "High", false, "H3VR", "Full Res"),
@@ -153,6 +156,12 @@ namespace Friendly45Range
                 new BenchConfig("base_again", "High", false, "H3VR", "Full Res"),
             };
             if (onlyConfigs.Length > 0) configs = configs.Where(c => onlyConfigs.Contains(c.name) || c.name == "base" || c.name == "base_again").ToList();
+            if (texWhy != null)
+            {
+                var gone = configs.Where(c => c.texture != "Full Res").Select(c => c.name).ToList();
+                configs = configs.Where(c => c.texture == "Full Res").ToList();
+                if (gone.Count > 0) Log($"bench: {string.Join(", ", gone)} left out: RETUBED's Texture Quality cannot be driven here ({texWhy})");
+            }
             // 3.8.2: -f45-bench-quarter repeats the settings that split the mod's passes at a quarter of the pixels (half the
             // width and height), so the table shows which costs scale with pixels (GPU fill) and which do not
             if (Array.IndexOf(Environment.GetCommandLineArgs(), "-f45-bench-quarter") >= 0)
@@ -247,7 +256,7 @@ namespace Friendly45Range
                 foreach (var cfg in configs)
                 {
                     yield return StartCoroutine(SetGraphics(cfg.shadow, cfg.ao, cfg.post, 8));
-                    if (F45Graphics.CfgTexture.Value != cfg.texture) { F45Graphics.CfgTexture.Value = cfg.texture; for (int i = 0; i < 8; i++) yield return null; }
+                    if (texWhy == null) yield return StartCoroutine(SetTextureLevel(b, Math.Max(0, Array.IndexOf(TexLevelNames, cfg.texture))));
                     F45Pass.FoliageNormalsOff = cfg.foliageOff;
                     F45Pass.SkipCasterDraws = cfg.skipCasters;
                     F45Pass.SortCasters = !cfg.unsortedCasters;
@@ -375,7 +384,7 @@ namespace Friendly45Range
                     };
                     var lines = new List<string> { "proof,variant,spot,moving_pct,differ_px,differ_over2_px,max_diff,off_vs_off_again_px,verdict" };
                     SetEyeSize(eyes, rts, eyeW, eyeH);
-                    if (F45Graphics.CfgTexture.Value != "Full Res") { F45Graphics.CfgTexture.Value = "Full Res"; for (int i = 0; i < 8; i++) yield return null; }
+                    if (texWhy == null) yield return StartCoroutine(SetTextureLevel(b, 0));
                     foreach (var (pname, pao, set) in proofs)
                     {
                         yield return StartCoroutine(SetGraphics("High", pao, "H3VR", 8));
@@ -460,7 +469,7 @@ namespace Friendly45Range
                 QualitySettings.vSyncCount = vs0;
                 Application.targetFrameRate = fr0;
                 F45Graphics.CfgShadow.Value = s0; F45Graphics.CfgAo.Value = a0; F45Graphics.CfgPost.Value = p0;
-                if (F45Graphics.CfgTexture.Value != t0) F45Graphics.CfgTexture.Value = t0;
+                RestoreTextureGroup();
                 Physics.simulationMode = physicsMode0;
                 F45Pass.SkipResolve = false;
                 F45Pass.SortCasters = true;

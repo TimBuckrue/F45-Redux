@@ -2,7 +2,7 @@
 // Writers: tools/f45x/textures.py (F45T, F45C) and tools/f45x/meshes.py (mesh blobs in meshes.bin).
 using System;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     internal static class CacheFormat
     {

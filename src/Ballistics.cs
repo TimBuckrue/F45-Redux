@@ -1,4 +1,4 @@
-// Friendly 45 Range: the borrowed Indoor Range's projectile bounds. H3VR2 freezes and deletes every bullet that leaves
+// F45-Redux: the borrowed Indoor Range's projectile bounds. H3VR2 freezes and deletes every bullet that leaves
 // the box of the scene's GlobalProjectileDelete (BallisticFreezeSystem: !bounds.Contains(position) -> frozen, deleted
 // after FreezeDeleteTime). The Indoor Range's box is center (-3.25, 0, -39.3), extents (38.3, 30.1, 83.8): x -41.5..35,
 // y -30..30, z -123..44.5 (read from its scene bundle). Friendly 45's range reaches z 166 (the far gong) and its scenery
@@ -11,7 +11,7 @@ using System.Reflection;
 using Footlong.Ballistics.Content;
 using UnityEngine;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     public partial class LevelBuilder
     {
@@ -32,7 +32,7 @@ namespace Friendly45Range
         void ExtendProjectileBounds(SceneData data)
         {
             ProjectileDelete = FindAnyObjectByType<GlobalProjectileDelete>();
-            if (ProjectileDelete == null) { Plugin.Log.LogWarning("[Friendly45] no GlobalProjectileDelete in the scene: bullets keep the game's standard 5 km box"); return; }
+            if (ProjectileDelete == null) { Plugin.Log.LogWarning("[F45] no GlobalProjectileDelete in the scene: bullets keep the game's standard 5 km box"); return; }
             ReadProjectileBounds(ProjectileDelete, out ProjectileBoundsBefore);
             // the level's own extent: every static renderer of this variant (terrain and scenery, 2.5 km out), plus a
             // margin; high enough for shots into the sky to fall back in
@@ -52,7 +52,7 @@ namespace Friendly45Range
             ProjectileDelete.SetBounds(b);
             ProjectileBounds = b;
             ProjectileBoundsSet = true;
-            Plugin.Log.LogInfo($"[Friendly45] bullets live within {b.min}..{b.max} (the Indoor Range's box was {ProjectileBoundsBefore.min}..{ProjectileBoundsBefore.max})");
+            Plugin.Log.LogInfo($"[F45] bullets live within {b.min}..{b.max} (the Indoor Range's box was {ProjectileBoundsBefore.min}..{ProjectileBoundsBefore.max})");
         }
 
         void RestoreProjectileBounds()

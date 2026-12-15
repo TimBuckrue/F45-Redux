@@ -1,5 +1,6 @@
-"""The plugin's cache handling and progress relay (src\\CacheStore.cs, src\\ProgressRelay.cs), compiled with
-SetupTest.cs on RETUBED's compiler and run on its .NET, outside the game. Needs F45_RETUBED (see _env.py)."""
+"""The plugin's cache handling, progress relay, and old-name migration (src\\CacheStore.cs, src\\ProgressRelay.cs,
+src\\Rename.cs), compiled with SetupTest.cs on RETUBED's compiler and run on its .NET, outside the game. Needs
+F45_RETUBED (see _env.py)."""
 import os
 import shutil
 import subprocess
@@ -17,7 +18,7 @@ class SetupTest(unittest.TestCase):
         tmp = tempfile.mkdtemp(prefix="f45_setup_")
         self.addCleanup(shutil.rmtree, tmp, True)
         dotnet, dll, env = _env.compile_cs(os.path.join(_env.HERE, "SetupTest.cs"),
-                                           ("CacheStore.cs", "ProgressRelay.cs", "Converter.cs", "CacheModel.cs"), tmp)
+                                           ("CacheStore.cs", "ProgressRelay.cs", "Converter.cs", "CacheModel.cs", "Rename.cs"), tmp)
         t = subprocess.run([dotnet, dll, os.path.join(tmp, "scratch")], capture_output=True, encoding="utf-8",
                            errors="replace", env=env)
         print(t.stdout)

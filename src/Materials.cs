@@ -6,7 +6,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     internal static class Materials
     {

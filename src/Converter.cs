@@ -7,7 +7,7 @@ using System.IO;
 using System.Text;
 using System.Threading;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     internal sealed class Converter : IDisposable
     {
@@ -76,7 +76,7 @@ namespace Friendly45Range
                         lock (lines) { if (lines.Count < 10000) lines.Enqueue(s); }
                 }
                 catch (Exception) { }
-            }) { IsBackground = true, Name = "Friendly45 converter output" };
+            }) { IsBackground = true, Name = "F45 converter output" };
             readers.Add(t);
             t.Start();
         }
@@ -111,11 +111,11 @@ namespace Friendly45Range
             try { p?.Dispose(); } catch (Exception) { }
         }
 
-        internal const string Off = " Friendly 45 is off for now. The game runs without it.";
-        internal const string Ready = "Friendly 45 is ready. Its levels are in the Hub's sandbox panel.";
+        internal const string Off = " F45-Redux is off for now. The game runs without it.";
+        internal const string Ready = "F45-Redux is ready. Its levels are in the Hub's sandbox panel.";
 
         internal static string StartLine(string version, string why) =>
-            $"Friendly 45 Range {version}: {why}. Converting them from your H3VR install now, in the background. " +
+            $"F45-Redux {version}: {why}. Converting them from your H3VR install now, in the background. " +
             "This happens once and takes about two minutes. The game keeps starting meanwhile.";
 
         internal static string DoneLine(double seconds, long bytes, string cacheDir) =>
@@ -124,16 +124,16 @@ namespace Friendly45Range
         /// <summary>a line before the error, with what the extractor found out (where it looked for H3VR), or null</summary>
         internal static string DetailFor(int code, ProgressRelay relay) => code == 2 ? relay.Failure : null;
 
-        /// <summary>the one error line for a failed conversion (exit codes: see tools/extract_friendly45.py)</summary>
+        /// <summary>the one error line for a failed conversion (exit codes: see tools/extract_f45.py)</summary>
         internal static string ErrorFor(int code, ProgressRelay relay, string keptLog, string cacheDir)
         {
             if (code == 2)
-                return "Friendly 45 needs H3VR installed from Steam. It was not found. Set its folder in the mod's settings (General.H3VRPath).";
+                return "F45-Redux needs H3VR installed from Steam. It was not found. Set its folder in the mod's settings (General.H3VRPath).";
             if (code == 8)
-                return $"Friendly 45 needs about 1 GB of free disk space for the levels it converts from H3VR, and the drive of {cacheDir} has less. " +
+                return $"F45-Redux needs about 1 GB of free disk space for the levels it converts from H3VR, and the drive of {cacheDir} has less. " +
                        "Free some space, then start the game again.";
             string why = relay.Failure ?? "the converter stopped (exit code " + code + ")";
-            return $"Friendly 45 could not convert the levels from H3VR: {why}. " +
+            return $"F45-Redux could not convert the levels from H3VR: {why}. " +
                    (keptLog != null ? $"Details are in {keptLog}." : "Details are in the lines above.");
         }
     }

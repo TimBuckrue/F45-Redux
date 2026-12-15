@@ -1,5 +1,5 @@
 // 4.0: the plugin makes its own cache. When the converted copy of the levels is missing or older than this plugin
-// needs, the bundled extractor (tools\extract_friendly45.py) runs on RETUBED's own Python in the background while the
+// needs, the bundled extractor (tools\extract_f45.py) runs on RETUBED's own Python in the background while the
 // game keeps starting. Its progress goes to the BepInEx log (and console). When it is done the levels are registered
 // in the same session. When anything is missing (H3VR, Python, the extractor) or the conversion fails, one error line
 // says what to do, nothing is patched, and the game runs as if the mod were off. Nothing here throws into the game.
@@ -12,23 +12,43 @@ using System.Threading;
 using BepInEx;
 using UnityEngine;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     internal static class FirstRun
     {
         static Converter child;
         static volatile bool quitting;
 
-        /// <summary>where the cache is: General.CachePath when set, else Friendly45Range in BepInEx's cache folder, which
+        internal const string CacheFolder = "F45Redux";
+
+        /// <summary>where the cache is: General.CachePath when set, else F45Redux in BepInEx's cache folder, which
         /// survives the mod's updates and its removal (the Mods page replaces or deletes the plugin's own folder)</summary>
         internal static string CacheDirFor(string setting) =>
-            string.IsNullOrEmpty(setting?.Trim()) ? Path.Combine(Paths.CachePath, "Friendly45Range") : setting.Trim().Trim('"');
+            string.IsNullOrEmpty(setting?.Trim()) ? Path.Combine(Paths.CachePath, CacheFolder) : setting.Trim().Trim('"');
 
         /// <summary>the cache folders of 3.x: "cache" next to the DLL, and next to the DLL of a copy installed by hand</summary>
         static IEnumerable<string> OldPlaces()
         {
             yield return Path.Combine(Plugin.PluginDir, "cache");
-            yield return Path.Combine(Path.Combine(Paths.PluginPath, "Friendly45Range"), "cache");
+            yield return Path.Combine(Path.Combine(Paths.PluginPath, OldName.Folder), "cache");
+        }
+
+        /// <summary>4.2: the cache of 4.0 and 4.1, BepInEx\cache\Friendly45Range, becomes BepInEx\cache\F45Redux (only when
+        /// General.CachePath is empty: a folder the player chose stays where it is). One line either way.</summary>
+        static void MoveRenamedCache()
+        {
+            if (!string.IsNullOrEmpty(Plugin.CfgCachePath?.Value?.Trim())) return;
+            string old = Path.Combine(Paths.CachePath, OldName.Folder);
+            var r = CacheStore.MoveRenamed(old, Plugin.CacheDir, out var why);
+            if (r == CacheStore.Renamed.Moved)
+                Plugin.Log.LogInfo($"Moved the converted levels from {old} to {Plugin.CacheDir}, where updates of the mod keep them.");
+            else if (r == CacheStore.Renamed.Failed && CacheStore.Check(old, Plugin.CacheFormat, Plugin.MinExtractor, out _) == null)
+            {
+                Plugin.Log.LogWarning($"The converted levels in {old} could not be moved to {Plugin.CacheDir} ({why}). They are used where they are for now.");
+                Plugin.CacheDir = old;
+            }
+            else if (r == CacheStore.Renamed.Failed)
+                Plugin.Log.LogWarning($"The converted levels in {old} could not be moved to {Plugin.CacheDir} ({why}). They are made again instead.");
         }
 
         /// <summary>RETUBED's Python: the game is <RETUBED>\recompdata\game\RETUBED.exe, Python is <RETUBED>\app\python</summary>
@@ -39,7 +59,7 @@ namespace Friendly45Range
             return Path.Combine(Path.Combine(Path.Combine(root, "app"), "python"), "python.exe");
         }
 
-        internal static string ExtractorPath() => Path.Combine(Path.Combine(Plugin.PluginDir, "tools"), "extract_friendly45.py");
+        internal static string ExtractorPath() => Path.Combine(Path.Combine(Plugin.PluginDir, "tools"), "extract_f45.py");
 
         static bool HasArg(string name)
         {
@@ -57,6 +77,7 @@ namespace Friendly45Range
             {
                 if (held != null)
                 {
+                    MoveRenamedCache();
                     var from = CacheStore.Migrate(Plugin.CacheDir, OldPlaces(), m => Plugin.Log.LogWarning(m));
                     if (from != null)
                         Plugin.Log.LogInfo($"Moved the converted levels from {from} to {Plugin.CacheDir}, where updates of the mod keep them.");
@@ -106,7 +127,7 @@ namespace Friendly45Range
                     }
                     catch (Exception ex)
                     {
-                        Fail("Friendly 45 stopped converting the levels after an error (" + ex.GetType().Name + ": " + ex.Message + ").");
+                        Fail("F45-Redux stopped converting the levels after an error (" + ex.GetType().Name + ": " + ex.Message + ").");
                         break;
                     }
                     yield return cur;
@@ -123,12 +144,12 @@ namespace Friendly45Range
             string python = PythonPath(), script = ExtractorPath();
             if (!File.Exists(python))
             {
-                Fail($"Friendly 45 needs the Python that comes with RETUBED, and it is not at {python}. Update RETUBED to 0.2.12 or newer.");
+                Fail($"F45-Redux needs the Python that comes with RETUBED, and it is not at {python}. Update RETUBED to 0.2.12 or newer.");
                 yield break;
             }
             if (!File.Exists(script))
             {
-                Fail($"Friendly 45's converter is missing ({script}). Install the mod again from its zip.");
+                Fail($"F45-Redux's converter is missing ({script}). Install the mod again from its zip.");
                 yield break;
             }
             if (!CacheStore.IsOurs(Plugin.CacheDir))
@@ -151,7 +172,7 @@ namespace Friendly45Range
             catch (Exception e)
             {
                 conv.Dispose();
-                Fail($"Friendly 45 could not start its converter ({e.Message}).");
+                Fail($"F45-Redux could not start its converter ({e.Message}).");
                 yield break;
             }
 
@@ -197,12 +218,12 @@ namespace Friendly45Range
                 }
                 catch (Exception e) { err = e.Message; }
                 done = true;
-            }) { IsBackground = true, Name = "Friendly45 cache" };
+            }) { IsBackground = true, Name = "F45 cache" };
             worker.Start();
             while (!done) yield return null;
             if (err != null)
             {
-                Fail($"Friendly 45 converted the levels, but the result could not be used: {err}");
+                Fail($"F45-Redux converted the levels, but the result could not be used: {err}");
                 yield break;
             }
             Activate(plugin, relay.DoneSeconds ?? (Time.realtimeSinceStartup - t0));
@@ -216,9 +237,9 @@ namespace Friendly45Range
                 return;
             int panels = Registration.AddToOpenPanels();
             if (Registration.Registrations == 0 && Registration.LastError != null)
-                Plugin.Log.LogMessage("Friendly 45 is ready. Restart the game to play it.");
+                Plugin.Log.LogMessage("F45-Redux is ready. Restart the game to play it.");
             else if (panels < 0)
-                Plugin.Log.LogMessage("Friendly 45 is ready. Its levels appear in the Hub's sandbox panel the next time the Hub loads.");
+                Plugin.Log.LogMessage("F45-Redux is ready. Its levels appear in the Hub's sandbox panel the next time the Hub loads.");
             else
                 Plugin.Log.LogMessage(Converter.Ready);
         }

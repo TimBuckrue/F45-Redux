@@ -1,7 +1,7 @@
 // Where the cache lives and how it is replaced, without Unity or BepInEx types, so the same code is tested outside the
 // game (tools/tests/SetupTest.cs).
 //
-//   <cache>            the cache the plugin reads (BepInEx\cache\Friendly45Range unless General.CachePath says otherwise)
+//   <cache>            the cache the plugin reads (BepInEx\cache\F45Redux unless General.CachePath says otherwise)
 //   <cache>.lock       held open, unshared, by the game instance (or the extractor run by hand) that is writing a cache
 //   <cache>.new-<pid>  an extraction in progress; renamed to <cache> only when the extractor finished and verified it
 //   <cache>.old        the cache being replaced, for the moment of the swap
@@ -13,7 +13,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 
-namespace Friendly45Range
+namespace F45Redux
 {
     internal static class CacheStore
     {
@@ -151,6 +151,45 @@ namespace Friendly45Range
                 }
             }
             return null;
+        }
+
+        internal enum Renamed { Nothing, Moved, Failed }
+
+        /// <summary>4.2, with the lock of cacheDir held: the cache of the mod's old name (oldDir) becomes cacheDir, once,
+        /// with its kept log (oldDir.extract_log.txt). Its lock file is deleted. Only when cacheDir holds nothing yet:
+        /// otherwise the old folder is left as it is. why says what went wrong when it Failed.</summary>
+        internal static Renamed MoveRenamed(string oldDir, string cacheDir, out string why)
+        {
+            why = null;
+            try
+            {
+                if (string.IsNullOrEmpty(oldDir) || !Directory.Exists(oldDir) || IsEmpty(oldDir) || !IsOurs(oldDir))
+                    return Renamed.Nothing;
+                if (string.Equals(Path.GetFullPath(oldDir).TrimEnd('\\', '/'), Path.GetFullPath(cacheDir).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+                    return Renamed.Nothing;
+                if (Directory.Exists(cacheDir) && !IsEmpty(cacheDir))
+                    return Renamed.Nothing;
+                using (var held = TryLock(oldDir))
+                {
+                    if (held == null)
+                    {
+                        why = "another program is writing it";
+                        return Renamed.Failed;
+                    }
+                    CleanLeftovers(oldDir);
+                    if (Directory.Exists(cacheDir)) Directory.Delete(cacheDir, false);
+                    Directory.Move(oldDir, cacheDir);
+                }
+                string log = oldDir + ".extract_log.txt", newLog = cacheDir + ".extract_log.txt";
+                try { if (File.Exists(log) && !File.Exists(newLog)) File.Move(log, newLog); } catch (Exception) { }
+                try { File.Delete(oldDir + LockSuffix); } catch (Exception) { }
+                return Renamed.Moved;
+            }
+            catch (Exception e)
+            {
+                why = e.Message;
+                return Renamed.Failed;
+            }
         }
     }
 }
