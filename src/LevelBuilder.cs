@@ -713,7 +713,7 @@ namespace Friendly45Range
                         // 3.3). Auto render mode, as H3VR's light; the light layer data URP reads, made explicit.
                         light.renderMode = LightRenderMode.Auto;
                         try { var ad = light.GetUniversalAdditionalLightData(); if (ad != null) LampLayers = (uint)ad.renderingLayers; } catch (Exception) { }
-                        if (VendoLamp == null) { VendoLamp = light; LampSource = L; }
+                        if (VendoLamp == null) { VendoLamp = light; LampSource = L; MoveLampToVendo(); }
                     }
                     Stats.Lights++;
                 }
@@ -762,6 +762,25 @@ namespace Friendly45Range
         internal static readonly Color MoonColor = new Color(0.55f, 0.65f, 0.9f, 1f);
         internal Light Moon;
         internal Light VendoLamp;            // 3.3: H3VR's night spot, in front of the Vendo (night only)
+        internal Transform PlacedVendo;      // 3.8.7: the Vendo where the level put it
+        bool lampMoved;
+
+        /// <summary>3.8.7: H3VR's lamp hangs over its item kiosk; the Vendo stands a little beside that spot here, so the
+        /// light did not look as if it came from the Vendo's screen. The lamp moves sideways (same height, direction, and
+        /// values) most of the way to a point just in front of the screen. Runs once, when both exist.</summary>
+        void MoveLampToVendo()
+        {
+            if (lampMoved || VendoLamp == null || PlacedVendo == null) return;
+            lampMoved = true;
+            Vector3 from = VendoLamp.transform.position;
+            Vector3 target = PlacedVendo.position + PlacedVendo.forward * 0.35f;
+            Vector3 d = target - from; d.y = 0f;
+            float dist = d.magnitude;
+            if (dist < 0.05f) return;
+            Vector3 move = Vector3.ClampMagnitude(d * 0.7f, 1.5f);
+            VendoLamp.transform.position = from + move;
+            Plugin.Log.LogInfo($"[Friendly45] night lamp moved {move.magnitude:F2} m toward the Vendo's screen (it was {dist:F2} m from it sideways, now {(dist - move.magnitude):F2} m; height {from.y:F2} m unchanged)");
+        }
         internal LightData LampSource;       // its values as H3VR has them
         internal uint LampLayers;
 
@@ -907,10 +926,12 @@ namespace Friendly45Range
                     if (rb != null) { rb.position = p; rb.rotation = rot; }
                     VendoPlacement = $"{Vector3.Distance(p, start):F2} m from the kiosk spot, {dir.magnitude:F1} m from the spawn at {ang:F0} degrees from downrange, facing the spawn";
                     Plugin.Log.LogInfo("[Friendly45] Vendo placed " + VendoPlacement);
+                    PlacedVendo = vendo; MoveLampToVendo();
                     return;
                 }
             }
             vendo.position = start;
+            PlacedVendo = vendo; MoveLampToVendo();
             VendoPlacement = "no clear spot found; left at the kiosk spot";
             Plugin.Log.LogWarning("[Friendly45] Vendo: " + VendoPlacement);
         }

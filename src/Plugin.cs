@@ -27,7 +27,7 @@ namespace Friendly45Range
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "retubed.mods.friendly45range";
-        public const string Version = "3.8.6";
+        public const string Version = "3.8.7";
         public const string MinExtractor = "2.9.0";
         public const int CacheFormat = 7;
 
@@ -58,6 +58,7 @@ namespace Friendly45Range
         internal static ConfigEntry<bool> CfgIsolateVault;
         internal static ConfigEntry<bool> CfgShortGridText;
         internal static ConfigEntry<bool> CfgVerbose;
+        internal static ConfigEntry<bool> CfgFoliageNormalsInHeadset;
         internal static ConfigEntry<bool> CfgFlatNormals;
 
         void Awake()
@@ -107,6 +108,7 @@ namespace Friendly45Range
             CfgShortGridText = Config.Bind("Display", "ShortGridDescription", true,
                 "In the sandbox panel's grid, show 'Sandbox Scene' under the name like the other levels (the full H3VR description is on the level's page).");
             CfgVerbose = Config.Bind("Debug", "Verbose", false, "Log every step of building the level.");
+            CfgFoliageNormalsInHeadset = Config.Bind("Debug", "FoliageNormalsInHeadset", false, "Use the trees' own normals for their shadows in the headset too. Off since 3.8.7: shadows showed ghost outlines in the headset with it.");
             CfgFlatNormals = Config.Bind("Debug", "FlatNormalMaps", true,
                 "Surfaces without a normal map of their own get a flat one, so they are lit through the same shader path as the rest (off: the 2.4 behavior, for comparison).");
 

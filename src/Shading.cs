@@ -663,7 +663,11 @@ namespace Friendly45Range
 
             // 3a. 3.7: the foliage's mesh normals (and eye depth), for the resolve (F45Normals.shader)
             TextureHandle foliageN = TextureHandle.nullHandle;
-            if (shadows && normalsMat != null && !FoliageNormalsOff)
+            // 3.8.7: not in the headset (3.7's pass was never seen there before release, and shadows showed ghost
+            // outlines around things in front of them; the desktop pictures are clean). Debug.FoliageNormalsInHeadset
+            // turns it back on for a comparison.
+            bool headset = cam.camera.stereoEnabled || cam.xr.enabled;
+            if (shadows && normalsMat != null && !FoliageNormalsOff && !(headset && !Plugin.CfgFoliageNormalsInHeadset.Value))
             {
                 var rd = frameData.Get<UniversalRenderingData>();
                 var ndesc = new TextureDesc(w, h) { format = GraphicsFormat.R16G16B16A16_SFloat, name = "F45 foliage normals", clearBuffer = true, clearColor = Color.clear, filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
