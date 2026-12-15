@@ -143,9 +143,18 @@ float3 F45Normal(int2 p, float3 rel, float z)
             float3 pd = F45RelPos(p + int2(0, -iy), zd);
             float3 pu = F45RelPos(p + int2(0, iy), zu);
             float3 n = F45FacingNormal(pr - pl, pu - pd, rel);
-            float reach = max(max(length(pl - rel), length(pr - rel)), max(length(pd - rel), length(pu - rel)));
+            // 3.8.9: the samples must lie on the pixel's own surface. Next to an object in front (a steel plate before the
+            // ground, a pot on a stump) one sample landed on that object, a meter nearer along almost the same view ray.
+            // The allowance grew with that distance, the four samples passed as a plane standing edge-on to the eye, and
+            // its normal faced away from the sun: the resolve left a ring as wide as the sample spacing around every
+            // such object unshadowed. On one surface the two samples of an axis lie at similar distances from the
+            // center (perspective alone stays well under 4 to 1); a jump to another object does not. The allowance now
+            // grows with the nearer sample of each axis only.
+            float dl = length(pl - rel), dr = length(pr - rel), dd = length(pd - rel), du = length(pu - rel);
+            bool oneSurface = max(dl, dr) < 4.0 * min(dl, dr) && max(dd, du) < 4.0 * min(dd, du);
+            float reach = max(min(dl, dr), min(dd, du));
             float tol = 0.012 + 0.03 * reach;
-            if (abs(dot(pl - rel, n)) < tol && abs(dot(pr - rel, n)) < tol && abs(dot(pd - rel, n)) < tol && abs(dot(pu - rel, n)) < tol)
+            if (oneSurface && abs(dot(pl - rel, n)) < tol && abs(dot(pr - rel, n)) < tol && abs(dot(pd - rel, n)) < tol && abs(dot(pu - rel, n)) < tol)
             {
                 result = n;
                 found = true;
