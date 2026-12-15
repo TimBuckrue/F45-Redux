@@ -514,6 +514,7 @@ namespace Friendly45Range
         /// <summary>self-test only: 1 = the resolve uses 3.1's pixel normals everywhere (3.4), 2 = it marks the pixels that
         /// fall back to them in magenta (3.5)</summary>
         internal static int NormalMode;
+        internal static bool PixelNormalsByDefault => Plugin.CfgShadowNormals != null && Plugin.CfgShadowNormals.Value == "Pixel";
         /// <summary>self-test only (3.7): the foliage normals are not drawn, for the comparison picture</summary>
         internal static bool FoliageNormalsOff;
         /// <summary>benchmark only (3.8): the shadow map's caster draws are skipped (the map keeps its last content), to
@@ -667,7 +668,7 @@ namespace Friendly45Range
             // outlines around things in front of them; the desktop pictures are clean). Debug.FoliageNormalsInHeadset
             // turns it back on for a comparison.
             bool headset = cam.camera.stereoEnabled || cam.xr.enabled;
-            if (shadows && normalsMat != null && !FoliageNormalsOff && !(headset && !Plugin.CfgFoliageNormalsInHeadset.Value))
+            if (shadows && normalsMat != null && !FoliageNormalsOff && !(PixelNormalsByDefault && NormalMode == 0) && !(headset && !Plugin.CfgFoliageNormalsInHeadset.Value))
             {
                 var rd = frameData.Get<UniversalRenderingData>();
                 var ndesc = new TextureDesc(w, h) { format = GraphicsFormat.R16G16B16A16_SFloat, name = "F45 foliage normals", clearBuffer = true, clearColor = Color.clear, filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
@@ -726,7 +727,10 @@ namespace Friendly45Range
                 d.hasFoliage = foliageN.IsValid();
                 d.foliage = d.hasFoliage ? foliageN : TextureHandle.nullHandle;
                 if (d.hasFoliage) b.UseTexture(foliageN, AccessFlags.Read);
-                d.normalMode = new Vector4(NormalMode, d.hasFoliage ? 1f : 0f, 0f, 0f);
+                // 3.8.10: Graphics.ShadowNormals = Pixel (the default) is mode 1, the resolve as it was up to 3.3: pixel
+                // normals everywhere, no foliage normals. The self-test's own modes still take precedence.
+                int mode = NormalMode != 0 ? NormalMode : (PixelNormalsByDefault ? 1 : 0);
+                d.normalMode = new Vector4(mode, d.hasFoliage ? 1f : 0f, 0f, 0f);
                 d.mat = resolveMat; d.shaderPass = 0; d.mpb = mpbResolve;
                 // 3.8.8: always at full rate. RETUBED's foveated rendering gives the scene passes around this one a
                 // shading rate image; where it reached this pass too, the shadow factor was worked out once per 2x2 or
