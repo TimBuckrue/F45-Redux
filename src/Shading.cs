@@ -728,6 +728,13 @@ namespace Friendly45Range
                 if (d.hasFoliage) b.UseTexture(foliageN, AccessFlags.Read);
                 d.normalMode = new Vector4(NormalMode, d.hasFoliage ? 1f : 0f, 0f, 0f);
                 d.mat = resolveMat; d.shaderPass = 0; d.mpb = mpbResolve;
+                // 3.8.8: always at full rate. RETUBED's foveated rendering gives the scene passes around this one a
+                // shading rate image; where it reached this pass too, the shadow factor was worked out once per 2x2 or
+                // 4x4 pixels away from where the player looks, and every edge in front of a shadow got a ring that did
+                // not fit its outline. The image's rate is ignored here (Keep), the base rate is one fragment a pixel.
+                b.SetShadingRateFragmentSize(ShadingRateFragmentSize.FragmentSize1x1);
+                b.SetShadingRateCombiner(ShadingRateCombinerStage.Primitive, ShadingRateCombiner.Keep);
+                b.SetShadingRateCombiner(ShadingRateCombinerStage.Fragment, ShadingRateCombiner.Keep);
                 b.AllowPassCulling(false);
                 b.SetRenderFunc(static (DrawData d, RasterGraphContext c) => Draw(d, c));
             }
