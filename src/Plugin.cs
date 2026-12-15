@@ -27,7 +27,7 @@ namespace Friendly45Range
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "retubed.mods.friendly45range";
-        public const string Version = "3.8.12";
+        public const string Version = "3.8.13";
         public const string MinExtractor = "2.9.0";
         public const int CacheFormat = 7;
 
@@ -60,6 +60,8 @@ namespace Friendly45Range
         internal static ConfigEntry<bool> CfgVerbose;
         internal static ConfigEntry<bool> CfgFoliageNormalsInHeadset;
         internal static ConfigEntry<string> CfgShadowNormals;
+        internal static ConfigEntry<string> CfgNightLampOffset, CfgNightLampAim;
+        internal static ConfigEntry<bool> CfgLampTool;
         internal static ConfigEntry<bool> CfgFlatNormals;
 
         void Awake()
@@ -110,6 +112,9 @@ namespace Friendly45Range
                 "In the sandbox panel's grid, show 'Sandbox Scene' under the name like the other levels (the full H3VR description is on the level's page).");
             CfgVerbose = Config.Bind("Debug", "Verbose", false, "Log every step of building the level.");
             CfgShadowNormals = Config.Bind("Graphics", "ShadowNormals", "Pixel", new ConfigDescription("How the shadow pass reads a surface's tilt. Pixel is the method of 3.1 to 3.3. Surface is the method of 3.4 to 3.8.", new AcceptableValueList<string>("Pixel", "Surface")));
+            CfgNightLampOffset = Config.Bind("Lighting", "NightLampOffset", "", "Where the night lamp hangs, as right, up, forward in meters from the Vendo. Empty: 0.2 m in front of the screen at H3VR's height.");
+            CfgNightLampAim = Config.Bind("Lighting", "NightLampAim", "", "Where the night lamp points, as a direction right, up, forward from the Vendo. Empty: H3VR's direction.");
+            CfgLampTool = Config.Bind("Debug", "LampTool", true, "At night: L puts the lamp at the right hand, K at the left hand, J points it at the right hand, H puts it back. The result is saved in NightLampOffset and NightLampAim.");
             CfgFoliageNormalsInHeadset = Config.Bind("Debug", "FoliageNormalsInHeadset", true, "Use the trees' own normals for their shadows in the headset too.");
             CfgFlatNormals = Config.Bind("Debug", "FlatNormalMaps", true,
                 "Surfaces without a normal map of their own get a flat one, so they are lit through the same shader path as the rest (off: the 2.4 behavior, for comparison).");
