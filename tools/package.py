@@ -21,7 +21,7 @@ import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, ".."))
-AUTHOR = "TimBuckrue"                  # shown as the author on the Mods page (from the zip's name)
+AUTHOR = "H3VR2"                       # the first part of the zip's name
 PACKAGE = "Friendly_45_Range"          # the manifest's name: the Mods page shows "Friendly 45 Range"
 DESCRIPTION = "H3VR's Friendly 45 Range and Spooky 45 Range as sandbox levels, converted from your own H3VR install."
 DLL = "Friendly45Range.dll"

@@ -42,7 +42,7 @@ The shader bundle is built in Unity from `shaders_project\` into `build\friendly
 python tools\package.py
 ```
 
-This writes `dist\TimBuckrue-Friendly_45_Range-<version>.zip`. The version comes from `Plugin.Version` in
+This writes `dist\H3VR2-Friendly_45_Range-<version>.zip`. The version comes from `Plugin.Version` in
 `src\Plugin.cs`. The zip holds the release DLL, the shader bundle, the extractor, the README, and a `manifest.json`.
 It refuses a DLL that is older than the sources, is not the release build, or has another version. The same files
 always give the same zip.

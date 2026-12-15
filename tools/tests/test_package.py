@@ -32,7 +32,7 @@ class PackageTest(unittest.TestCase):
     def test_contents(self):
         path = self.make()
         ver = package.version()
-        self.assertEqual(os.path.basename(path), f"TimBuckrue-Friendly_45_Range-{ver}.zip")
+        self.assertEqual(os.path.basename(path), f"H3VR2-Friendly_45_Range-{ver}.zip")
         with zipfile.ZipFile(path) as z:
             names = z.namelist()
             man = json.loads(z.read("manifest.json"))
@@ -102,7 +102,7 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(row["problems"], [], row)            # not "made for H3VR", nothing else wrong
         self.assertNotIn("H3VR", row["state"])
         self.assertTrue(row["enabled"])
-        folder = os.path.join(bep, "plugins", "TimBuckrue-Friendly_45_Range")
+        folder = os.path.join(bep, "plugins", "H3VR2-Friendly_45_Range")
         for n in (package.DLL, package.BUNDLE, "README.md", "manifest.json", os.path.join("tools", "extract_friendly45.py")):
             self.assertTrue(os.path.isfile(os.path.join(folder, n)), n)
         # the extractor in the installed copy writes where the plugin looks
