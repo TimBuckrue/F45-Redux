@@ -767,46 +767,19 @@ namespace Friendly45Range
         internal Light VendoLamp;            // 3.3: H3VR's night spot, in front of the Vendo (night only)
         internal Transform PlacedVendo;      // 3.8.7: the Vendo where the level put it
         bool lampMoved;
-        internal Vector3 lampHome; internal Quaternion lampHomeRot;
-
-        static bool Parse3(string s, out Vector3 v)
-        {
-            v = Vector3.zero;
-            if (string.IsNullOrWhiteSpace(s)) return false;
-            var p = s.Split(',');
-            var ci = System.Globalization.CultureInfo.InvariantCulture; var ns = System.Globalization.NumberStyles.Float;
-            return p.Length == 3 && float.TryParse(p[0], ns, ci, out v.x) && float.TryParse(p[1], ns, ci, out v.y) && float.TryParse(p[2], ns, ci, out v.z);
-        }
-
-        /// <summary>3.8.13: the lamp where the player put it with the lamp tool (Lighting.NightLampOffset / NightLampAim)</summary>
-        internal void ApplySavedLamp()
-        {
-            if (VendoLamp == null || PlacedVendo == null) return;
-            if (Parse3(Plugin.CfgNightLampOffset.Value, out var off)) VendoLamp.transform.position = PlacedVendo.TransformPoint(off);
-            if (Parse3(Plugin.CfgNightLampAim.Value, out var aim) && aim.sqrMagnitude > 1e-6f) VendoLamp.transform.rotation = Quaternion.LookRotation(PlacedVendo.TransformDirection(aim.normalized));
-            var lo = PlacedVendo.InverseTransformPoint(VendoLamp.transform.position); var ld = PlacedVendo.InverseTransformDirection(VendoLamp.transform.forward);
-            Plugin.Log.LogInfo($"[Friendly45] night lamp: {VendoLamp.type}, range {VendoLamp.range:F1} m, spot angle {VendoLamp.spotAngle:F0}; from the Vendo: right {lo.x:F2}, up {lo.y:F2}, forward {lo.z:F2} m; pointing right {ld.x:F2}, up {ld.y:F2}, forward {ld.z:F2}");
-        }
-
-        /// <summary>3.8.7: H3VR's lamp hangs over its item kiosk; the Vendo stands a little beside that spot here, so the
-        /// light did not look as if it came from the Vendo's screen. The lamp moves sideways (same height, direction, and
-        /// values) most of the way to a point just in front of the screen. Runs once, when both exist.</summary>
+        /// <summary>3.8.14: H3VR's lamp hangs over its item kiosk and points out across the ground; the Vendo stands a
+        /// little beside that spot here, so the light did not look as if the Vendo's screen cast it. The lamp now hangs
+        /// on the Vendo's center line, 1.86 m up and 0.30 m in front of it, pointing down and a little forward (20
+        /// degrees from straight down), with no lean to either side: placed by hand in the level and then centered.
+        /// H3VR's type, range, cone, color, and brightness. Runs once, when both exist.</summary>
         void MoveLampToVendo()
         {
             if (lampMoved || VendoLamp == null || PlacedVendo == null) return;
             lampMoved = true;
-            Vector3 from = VendoLamp.transform.position;
-            // 3.8.12: all the way, to 0.2 m in front of the screen (3.8.7 went 70 % of the way to 0.35 m)
-            Vector3 target = PlacedVendo.position + PlacedVendo.forward * 0.20f;
-            Vector3 d = target - from; d.y = 0f;
-            float dist = d.magnitude;
-            if (dist < 0.05f) return;
-            Vector3 move = Vector3.ClampMagnitude(d, 1.5f);
-            VendoLamp.transform.position = from + move;
-            lampHome = VendoLamp.transform.position; lampHomeRot = VendoLamp.transform.rotation;
-            ApplySavedLamp();
-            if (Plugin.CfgLampTool.Value && VendoLamp.GetComponent<F45LampTool>() == null) VendoLamp.gameObject.AddComponent<F45LampTool>().level = this;
-            Plugin.Log.LogInfo($"[Friendly45] night lamp moved {move.magnitude:F2} m toward the Vendo's screen (it was {dist:F2} m from it sideways, now {(dist - move.magnitude):F2} m; height {from.y:F2} m unchanged)");
+            VendoLamp.transform.position = PlacedVendo.TransformPoint(new Vector3(0f, 1.863f, 0.297f));
+            VendoLamp.transform.rotation = Quaternion.LookRotation(PlacedVendo.TransformDirection(new Vector3(0f, -0.9387f, 0.3446f)), PlacedVendo.forward);
+            var lo = PlacedVendo.InverseTransformPoint(VendoLamp.transform.position); var ld = PlacedVendo.InverseTransformDirection(VendoLamp.transform.forward);
+            Plugin.Log.LogInfo($"[Friendly45] night lamp: {VendoLamp.type}, range {VendoLamp.range:F1} m, spot angle {VendoLamp.spotAngle:F0}; from the Vendo: right {lo.x:F3}, up {lo.y:F3}, forward {lo.z:F3} m; pointing right {ld.x:F3}, up {ld.y:F3}, forward {ld.z:F3}");
         }
         internal LightData LampSource;       // its values as H3VR has them
         internal uint LampLayers;
