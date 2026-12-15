@@ -40,6 +40,23 @@ namespace Friendly45Range
         /// <summary>3.7: the rendering layer bit the level puts on its foliage renderers (the trees' needle and leaf cards,
         /// plants); the normals pass draws those</summary>
         internal const uint FoliageLayerBit = 1u << 20;
+        /// <summary>3.8.11: the level's loose props (pots, cans, clay pigeons, plates). Their meshes are a few flat faces
+        /// with smooth normals; a normal read from the depth buffer is each face's own, so the resolve shaded them face
+        /// by face. Their mesh normals are drawn for the resolve as the foliage's are.</summary>
+        internal const uint PropLayerBit = 1u << 21;
+
+        internal static int TagProps(GameObject root)
+        {
+            int n = 0;
+            if (root == null) return 0;
+            foreach (var r in root.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (r == null || (r.renderingLayerMask & (FoliageLayerBit | PropLayerBit)) != 0) continue;
+                r.renderingLayerMask |= PropLayerBit;
+                n++;
+            }
+            return n;
+        }
         internal static bool FoliageNormalsAvailable => NormalsShader != null && NormalsShader.isSupported;
         internal static string BundleState = "not loaded yet";
         internal static bool ShadowsSupported, AoSupported;
@@ -668,7 +685,7 @@ namespace Friendly45Range
             // outlines around things in front of them; the desktop pictures are clean). Debug.FoliageNormalsInHeadset
             // turns it back on for a comparison.
             bool headset = cam.camera.stereoEnabled || cam.xr.enabled;
-            if (shadows && normalsMat != null && !FoliageNormalsOff && !(PixelNormalsByDefault && NormalMode == 0) && !(headset && !Plugin.CfgFoliageNormalsInHeadset.Value))
+            if (shadows && normalsMat != null && !FoliageNormalsOff && !(headset && !Plugin.CfgFoliageNormalsInHeadset.Value))
             {
                 var rd = frameData.Get<UniversalRenderingData>();
                 var ndesc = new TextureDesc(w, h) { format = GraphicsFormat.R16G16B16A16_SFloat, name = "F45 foliage normals", clearBuffer = true, clearColor = Color.clear, filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
@@ -683,7 +700,9 @@ namespace Friendly45Range
                         overrideShader = F45Shading.NormalsShader, overrideShaderPassIndex = 0, perObjectData = PerObjectData.None,
                         enableDynamicBatching = false, enableInstancing = false,
                     };
-                    var fs = new FilteringSettings(RenderQueueRange.opaque, cam.camera.cullingMask, F45Shading.FoliageLayerBit);
+                    // Pixel normals (the default): the props' mesh normals only. Surface: the foliage's too, as in 3.7.
+                    uint layers = PixelNormalsByDefault ? F45Shading.PropLayerBit : (F45Shading.FoliageLayerBit | F45Shading.PropLayerBit);
+                    var fs = new FilteringSettings(RenderQueueRange.opaque, cam.camera.cullingMask, layers);
                     nd.list = rg.CreateRendererList(new RendererListParams(rd.cullResults, ds, fs));
                     b.UseRendererList(nd.list);
                     b.SetRenderAttachment(foliageN, 0, AccessFlags.Write);
@@ -730,7 +749,7 @@ namespace Friendly45Range
                 // 3.8.10: Graphics.ShadowNormals = Pixel (the default) is mode 1, the resolve as it was up to 3.3: pixel
                 // normals everywhere, no foliage normals. The self-test's own modes still take precedence.
                 int mode = NormalMode != 0 ? NormalMode : (PixelNormalsByDefault ? 1 : 0);
-                d.normalMode = new Vector4(mode, d.hasFoliage ? 1f : 0f, 0f, 0f);
+                d.normalMode = new Vector4(mode, d.hasFoliage && NormalMode == 0 ? 1f : 0f, 0f, 0f);
                 d.mat = resolveMat; d.shaderPass = 0; d.mpb = mpbResolve;
                 // 3.8.8: always at full rate. RETUBED's foveated rendering gives the scene passes around this one a
                 // shading rate image; where it reached this pass too, the shadow factor was worked out once per 2x2 or

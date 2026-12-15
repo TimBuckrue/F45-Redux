@@ -756,6 +756,9 @@ namespace Friendly45Range
                 FoliageRenderers++;
             }
             Plugin.Log.LogInfo($"[Friendly45] {FoliageRenderers} foliage renderer(s) tagged for the shading's foliage normals");
+            int props = 0;
+            foreach (var rb in GetComponentsInChildren<Rigidbody>(true)) if (rb != null) props += F45Shading.TagProps(rb.gameObject);
+            Plugin.Log.LogInfo($"[Friendly45] {props} prop renderer(s) tagged for the shading's prop normals");
         }
 
         internal const float MoonElevation = 35f, MoonYaw = 15f;

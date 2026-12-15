@@ -242,6 +242,7 @@ namespace Friendly45Range
         {
             if (g == null || registered.Contains(g)) return;
             registered.Add(g);
+            F45Shading.TagProps(g.gameObject);   // 3.8.11: also props made after the level was built
             if (firstDone && g.PropId != null && inUse.ContainsKey(g.PropId)) Attach(g);
         }
 

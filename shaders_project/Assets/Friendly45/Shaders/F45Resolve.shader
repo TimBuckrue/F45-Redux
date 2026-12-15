@@ -161,12 +161,13 @@ Shader "Hidden/Friendly45/Resolve"
                 float z = F45EyeDepth(raw);
                 float3 rel = F45ViewRay(pix) * z;
                 float3 n = F45Normal(p, rel, z);
+                bool meshNormal = false;
                 // 3.7: on foliage, the normal the game lit it with (its mesh normal, as drawn into _F45FoliageN), where that
                 // target holds the surface the camera sees at this pixel (its eye depth within 3 % or 5 cm of the camera's)
-                [branch] if (_F45NormalMode.y > 0.5 && _F45NormalMode.x < 0.5)
+                [branch] if (_F45NormalMode.y > 0.5 && _F45NormalMode.x < 1.5)
                 {
                     float4 fn = LOAD_TEXTURE2D(_F45FoliageN, p);
-                    if (fn.w > 0.0 && abs(fn.w - z) < max(0.05, 0.03 * z) && dot(fn.xyz, fn.xyz) > 0.25) n = normalize(fn.xyz);
+                    if (fn.w > 0.0 && abs(fn.w - z) < max(0.05, 0.03 * z) && dot(fn.xyz, fn.xyz) > 0.25) { n = normalize(fn.xyz); meshNormal = true; }
                 }
                 // self-test (mode 2): the pixels whose normal fell back to 3.1's pixel normal show magenta
                 if (abs(_F45NormalMode.x - 2.0) < 0.5 && g_F45Fallback) return float3(1.0, 0.0, 1.0);
@@ -176,7 +177,12 @@ Shader "Hidden/Friendly45/Resolve"
 
                 half vis = 1.0;
                 #if !defined(F45_NOSHADOWS)
-                    if (ndl > 0.0) vis = ShadowAt(w, dist);
+                    // 3.8.11: a prop's faces are flat but the game lights them with smooth normals. A face turned just past
+                    // the sun's edge is in the prop's own shadow in the map while its smooth normal still catches the sun,
+                    // so whole faces went dark next to lit ones. Looking the shadow up 2 cm out along the smooth normal
+                    // clears the prop's own faces; shadows from anything else are that far off at most.
+                    float3 ws = meshNormal && _F45NormalMode.x > 0.5 ? w + n * 0.02 : w;
+                    if (ndl > 0.0) vis = ShadowAt(ws, dist);
                 #endif
                 half ao = 1.0;
                 #if defined(F45_AO)
