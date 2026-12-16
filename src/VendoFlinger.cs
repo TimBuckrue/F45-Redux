@@ -19,7 +19,7 @@
 //             game's items (no SerializableObjectRoot), so a vault scene saved with one loads without it, mod or not.
 //   Icon      Drawn once from the thrower itself in the Vendo's style (a 1024 x 512 picture of the item on a gray ground
 //             with a soft shadow, drawn for the Vendo's 3:1 display as the game's own) and kept as
-//             vendo_thing_flinger_3x1.png in the cache folder.
+//             vendo_thing_flinger_3x1_lit.png in the cache folder.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -58,7 +58,10 @@ namespace F45Redux
         internal const string FlingerId = "ThingFlinger", ClayId = "ClayPigeonSmall";
         // 4.3: the picture is drawn for the Vendo's 3:1 display (see MakeIcon). A new name, so the 4.2 picture (drawn true
         // to 2:1, shown stretched) is never used again; the old file is deleted when found
-        internal const string IconFile = "vendo_thing_flinger_3x1.png", OldIconFile = "vendo_thing_flinger.png";
+        // 4.3: drawn in the picture's own light (IconStudio), again under a new name: a picture of an earlier 4.3 build
+        // took the level's light and could be black
+        internal const string IconFile = "vendo_thing_flinger_3x1_lit.png", OldIconFile = "vendo_thing_flinger.png";
+        internal static readonly string[] OldIconFiles = { OldIconFile, "vendo_thing_flinger_3x1.png" };
         internal const int IconW = 1024, IconH = 512;
         // the game's item pictures are 1024 x 512 sprites with the item drawn 1.5 times narrower than it is: the item page
         // shows them at 3:1 (HeaderImageContainer, AspectRatioFitter 3), the list at 114 x 42.75 (2.67:1), both stretched
@@ -313,10 +316,15 @@ namespace F45Redux
             Set(t, rb, start, up);
             var tb = Bounds(t.gameObject, rb);
             var vb = new Bounds(vendo.transform.position, Vector3.zero); bool any = false;
+            // 4.3: the Vendo's spawn shelf slides out while its item spawner is open and in again after. Its colliders
+            // count where they are and where they reach when fully out, so the shelf never strikes the thrower
+            var shelf = ShelfReach(vendo, out Vector3 reach);
             foreach (var c in vendo.GetComponentsInChildren<Collider>(false))
             {
                 if (c == null || c.isTrigger) continue;
-                if (!any) { vb = c.bounds; any = true; } else vb.Encapsulate(c.bounds);
+                var cb = c.bounds;
+                if (shelf != null && c.transform.IsChildOf(shelf)) { var moved = cb; moved.center += reach; cb.Encapsulate(moved); }
+                if (!any) { vb = cb; any = true; } else vb.Encapsulate(cb);
             }
             // clear of the Vendo seen from above, with 15 cm to spare
             float along = 0f;
@@ -344,8 +352,38 @@ namespace F45Redux
             float lift = ground - tb.min.y + 0.01f;
             var final = new Vector3(spot.x, pos.y + lift, spot.z);
             Set(t, rb, final, up);
-            PlaceNote = $"in front of the Vendo, {along:F2} m out from its spawn point, {(found ? $"on the ground below ({ground:F2})" : "at the Vendo's foot (no ground found)")}";
+            PlaceNote = $"in front of the Vendo, {along:F2} m out from its spawn point, {(found ? $"on the ground below ({ground:F2})" : "at the Vendo's foot (no ground found)")}, clear of the {ShelfNote}";
             PlacedAlong = along; PlacedOnGround = found; PlacedVendo = vendo;
+        }
+
+        internal static string ShelfNote = "";
+        internal static float ShelfReached;
+
+        /// <summary>the Vendo's spawn shelf (its private _spawnShelfTrans) and the world offset from where it is now to
+        /// fully out: it moves along its parent's forward by _spawnShelfExtendDistance from _spawnShelfInitialPos. Null
+        /// when this game build has no such shelf</summary>
+        static Transform ShelfReach(Footlong.Vendo vendo, out Vector3 reach)
+        {
+            reach = Vector3.zero; ShelfReached = 0f;
+            try
+            {
+                const BindingFlags f = BindingFlags.NonPublic | BindingFlags.Instance;
+                var t = typeof(Footlong.Vendo);
+                var shelf = t.GetField("_spawnShelfTrans", f)?.GetValue(vendo) as Transform;
+                var dist = t.GetField("_spawnShelfExtendDistance", f)?.GetValue(vendo);
+                var init = t.GetField("_spawnShelfInitialPos", f)?.GetValue(vendo);
+                if (shelf == null || !(dist is float d) || !(init is Vector3 i0)) { ShelfNote = "Vendo (no spawn shelf known)"; return null; }
+                var local = i0 + Vector3.forward * d - shelf.localPosition;
+                reach = shelf.parent != null ? shelf.parent.TransformVector(local) : local;
+                ShelfReached = d;
+                ShelfNote = $"spawn shelf fully out ({d:F2} m, {reach.magnitude:F2} m from where it is now)";
+                return shelf;
+            }
+            catch (Exception e)
+            {
+                ShelfNote = "Vendo (its spawn shelf could not be read: " + e.Message + ")";
+                return null;
+            }
         }
 
         static void Set(Transform t, Rigidbody rb, Vector3 p, Quaternion q)
@@ -421,7 +459,8 @@ namespace F45Redux
             try
             {
                 // 4.3: 4.2's picture (true to 2:1, shown stretched to 3:1 by the Vendo) is not used again
-                try { var old = Path.Combine(Plugin.CacheDir, OldIconFile); if (File.Exists(old)) File.Delete(old); } catch (Exception) { }
+                foreach (var name in OldIconFiles)
+                    try { var old = Path.Combine(Plugin.CacheDir, name); if (File.Exists(old)) File.Delete(old); } catch (Exception) { }
                 if (!File.Exists(IconPath)) { IconState = "not made yet (it is drawn the first time the Vendo shows it)"; return; }
                 var tex = new Texture2D(2, 2, TextureFormat.RGBA32, true) { name = "F45 Thing Flinger icon" };
                 if (!ImageConversion.LoadImage(tex, File.ReadAllBytes(IconPath), true) || tex.width != IconW || tex.height != IconH)
@@ -450,6 +489,7 @@ namespace F45Redux
         }
 
         internal const float IconYaw = 145f, IconPitch = 12f;
+        internal static readonly Vector3 IconKey = new Vector3(-0.35f, 0.85f, -0.4f);       // where the key light stands
         internal const float IconFill = 0.83f, IconFillWidth = 0.92f;
         internal static string IconFraming = "";
 
@@ -473,7 +513,7 @@ namespace F45Redux
         }
 
         /// <summary>the thrower drawn as the Vendo draws its items: an orthographic 3:1 view on a 1024 x 512 picture, lit the same
-        /// way in every level (its own light probe values, no reflection probe), then laid on a gray, slightly grainy
+        /// way in every level (the picture's own lights, IconStudio), then laid on a gray, slightly grainy
         /// ground with a soft shadow below and to the right, as the game's own item pictures have them</summary>
         internal static IEnumerator MakeIcon()
         {
@@ -488,6 +528,7 @@ namespace F45Redux
             GameObject camGo = null, model = null;
             RenderTexture rt = null;
             Camera cam = null;
+            IconStudio studio = null;
             int layer = -1;
             try
             {
@@ -501,18 +542,11 @@ namespace F45Redux
                 f.enabled = false;
                 layer = FreeLayer();
                 foreach (var tr in model.GetComponentsInChildren<Transform>(true)) tr.gameObject.layer = layer;
-                var sh = new SphericalHarmonicsL2();
-                sh.AddAmbientLight(new Color(0.42f, 0.42f, 0.42f));
-                sh.AddDirectionalLight(new Vector3(-0.35f, 0.85f, -0.4f).normalized, new Color(0.95f, 0.93f, 0.9f), 1.1f);
-                var mpb = new MaterialPropertyBlock();
-                mpb.CopySHCoefficientArraysFrom(new[] { sh });
                 var rs = model.GetComponentsInChildren<MeshRenderer>(true);
                 var bounds = new Bounds(); bool anyR = false;
                 foreach (var r in rs)
                 {
-                    r.lightProbeUsage = LightProbeUsage.CustomProvided;
-                    r.reflectionProbeUsage = ReflectionProbeUsage.Off;
-                    r.SetPropertyBlock(mpb);
+                    IconStudio.Prepare(r);
                     if (!r.enabled || !r.gameObject.activeInHierarchy) continue;
                     if (!anyR) { bounds = r.bounds; anyR = true; } else bounds.Encapsulate(r.bounds);
                 }
@@ -523,6 +557,7 @@ namespace F45Redux
                 }
                 camGo = new GameObject("F45 Thing Flinger icon camera");
                 camGo.layer = layer;
+                studio = new IconStudio(camGo.transform, model.transform.rotation * IconKey, false, layer);
                 cam = camGo.AddComponent<Camera>();
                 var view = model.transform.rotation * Quaternion.Euler(IconPitch, IconYaw, 0f);
                 camGo.transform.rotation = view;
@@ -535,50 +570,30 @@ namespace F45Redux
                     var l = camGo.transform.InverseTransformPoint(c);
                     hx = Mathf.Max(hx, Mathf.Abs(l.x)); hy = Mathf.Max(hy, Mathf.Abs(l.y));
                 }
-                rt = new RenderTexture(IconW, IconH, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB) { name = "F45 Thing Flinger icon", antiAliasing = 4 };
-                rt.Create();
-                cam.stereoTargetEye = StereoTargetEyeMask.None;
-                cam.orthographic = true;
+                rt = IconStudio.Target("F45 Thing Flinger icon");
                 // 4.3: a 3:1 view squeezed into the 1024 x 512 picture, as the game's own pictures are drawn: the Vendo
                 // shows them at 3:1 on the item page (and 2.67:1 in the list), so the item looks true there. 4.2 drew a
                 // true 2:1 view, which the Vendo then stretched 1.5 times wide ("squished")
-                cam.aspect = IconShownAspect;
+                IconStudio.Setup(cam, rt, IconShownAspect, layer);
                 cam.orthographicSize = Mathf.Max(hy, hx / cam.aspect) * 1.12f;
                 cam.nearClipPlane = 0.1f; cam.farClipPlane = 30f;
-                cam.clearFlags = CameraClearFlags.SolidColor;
-                cam.backgroundColor = new Color(0f, 0f, 0f, 0f);
-                cam.cullingMask = 1 << layer;
-                cam.allowHDR = false; cam.allowMSAA = true;
-                cam.targetTexture = rt;
-                cam.aspect = IconShownAspect;      // again after the target: kept as set, not the texture's 2:1
-                var data = camGo.AddComponent<UniversalAdditionalCameraData>();
-                data.renderPostProcessing = false;
-                data.renderShadows = false;
-                data.antialiasing = AntialiasingMode.None;
             }
             catch (Exception e)
             {
                 IconState = "could not be drawn (" + e.Message + ")";
                 Plugin.Log.LogWarning("[F45] Thing Flinger icon: " + IconState);
                 Cleanup(camGo, model, rt);
+                studio?.Dispose();
                 iconBusy = false;
                 yield break;
             }
-            yield return new WaitForEndOfFrame();
-            yield return new WaitForEndOfFrame();
+            yield return null;
             // 4.3: framed as the game's items: the drawn outline centered, 83 % of the picture's height (the 5 kg cube's
             // sprite: 425 of 512 px), and at most 92 % of its width. The fit above is from the bounding box's corners,
             // which stand well outside the thrower's outline seen at this angle
-            var prev = RenderTexture.active;
-            Texture2D probe = null;
             try
             {
-                RenderTexture.active = rt;
-                probe = new Texture2D(IconW, IconH, TextureFormat.RGBA32, false);
-                probe.ReadPixels(new Rect(0, 0, IconW, IconH), 0, 0, false);
-                probe.Apply(false);
-                RenderTexture.active = prev;
-                if (Outline(probe.GetPixels32(), out var box))
+                if (Outline(studio.Shoot(cam, rt), out var box))
                 {
                     float size = cam.orthographicSize, uy = 2f * size / IconH, ux = 2f * size * cam.aspect / IconW;
                     float cx = (box.xMin + box.xMax) * 0.5f - IconW * 0.5f, cy = (box.yMin + box.yMax) * 0.5f - IconH * 0.5f;
@@ -589,22 +604,14 @@ namespace F45Redux
                 else IconFraming = "no outline found: the first fit kept";
             }
             catch (Exception e) { IconFraming = "refit skipped (" + e.Message + ")"; }
-            finally { RenderTexture.active = prev; if (probe != null) UnityEngine.Object.Destroy(probe); }
-            yield return new WaitForEndOfFrame();
-            yield return new WaitForEndOfFrame();
-            Texture2D shot = null;
+            yield return null;
             try
             {
-                RenderTexture.active = rt;
-                shot = new Texture2D(IconW, IconH, TextureFormat.RGBA32, false);
-                shot.ReadPixels(new Rect(0, 0, IconW, IconH), 0, 0, false);
-                shot.Apply(false);
-                RenderTexture.active = prev;
-                var px = Compose(shot.GetPixels32(), out string how);
+                var px = Compose(studio.Shoot(cam, rt), out string how);
                 var tex = new Texture2D(IconW, IconH, TextureFormat.RGBA32, true) { name = "F45 Thing Flinger icon" };
                 tex.SetPixels32(px);
                 tex.Apply(true, false);
-                how += "; " + IconFraming;
+                how += "; " + IconFraming + "; " + IconStudio.LastLighting;
                 try { File.WriteAllBytes(IconPath, tex.EncodeToPNG()); IconState = "drawn and kept as " + IconFile + " (" + how + ")"; }
                 catch (Exception e) { IconState = "drawn, not kept (" + e.Message + "; " + how + ")"; }
                 tex.Apply(true, true);
@@ -618,9 +625,8 @@ namespace F45Redux
             }
             finally
             {
-                RenderTexture.active = prev;
-                if (shot != null) UnityEngine.Object.Destroy(shot);
                 Cleanup(camGo, model, rt);
+                studio?.Dispose();
                 iconBusy = false;
             }
         }

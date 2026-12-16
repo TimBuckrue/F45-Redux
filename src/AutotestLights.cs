@@ -173,8 +173,11 @@ namespace F45Redux
                         var px = t.GetPixels32();
                         var corner = px[2 * t.width + 2];
                         float share = (float)px.Count(q => System.Math.Abs(q.r - 134) + System.Math.Abs(q.g - 134) + System.Math.Abs(q.b - 132) > 60) / px.Length;
-                        ok = t.width == VendoFlinger.IconW && t.height == VendoFlinger.IconH && System.Math.Abs(corner.r - 134) < 12 && share > 0.03f && share < 0.85f;
-                        st += $"; corner {corner}, item and shadow {share * 100:F1} %";
+                        // lit: an unlit item draws pure black (the first 4.3 pictures in the Indoor Range)
+                        int item = px.Count(q => System.Math.Abs(q.r - 134) + System.Math.Abs(q.g - 134) + System.Math.Abs(q.b - 132) > 60);
+                        float black = item > 0 ? (float)px.Count(q => q.r < 6 && q.g < 6 && q.b < 6) / item : 1f;
+                        ok = t.width == VendoFlinger.IconW && t.height == VendoFlinger.IconH && System.Math.Abs(corner.r - 134) < 12 && share > 0.03f && share < 0.85f && black < 0.25f;
+                        st += $"; corner {corner}, item and shadow {share * 100:F1} %, pure black {black * 100:F1} % of it (pass under 25 %)";
                         try { File.Copy(p, Path.Combine(_out, "F45_" + VendoLights.IconFile(l)), true); } catch (Exception) { }
                     }
                     Destroy(t);

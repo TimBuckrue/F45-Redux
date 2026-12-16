@@ -10,7 +10,7 @@
 //   Removing  The wrist menu's Clear Everything removes the lights no hand holds (directly, or on a held gun), as it
 //             removes the game's items. Vault scene saves and the RecyclR do not take them (no SerializableObjectRoot).
 //   Icon      Drawn once from the light in the Vendo's style, as the Thing Flinger's, and kept as
-//             vendo_light_<ItemID>.png in the cache folder.
+//             vendo_light_<ItemID>_side_lit.png in the cache folder.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -401,8 +401,9 @@ namespace F45Redux
 
         // 4.3 fix: drawn as the game's laser pictures (side view, the studio reflection); a new name, so a picture of the
         // first 4.3 build (three-quarter view, metal without a reflection) is not used again, and is deleted when found
-        internal static string IconFile(LightDef d) => "vendo_light_" + SafeId(d) + "_side.png";
-        static string OldIconFile(LightDef d) => "vendo_light_" + SafeId(d) + ".png";
+        // and again for the picture's own light (IconStudio): the "_side" pictures took the level's light and were black
+        internal static string IconFile(LightDef d) => "vendo_light_" + SafeId(d) + "_side_lit.png";
+        static string[] OldIconFiles(LightDef d) => new[] { "vendo_light_" + SafeId(d) + ".png", "vendo_light_" + SafeId(d) + "_side.png" };
         static string SafeId(LightDef d) => System.Text.RegularExpressions.Regex.Replace(d.id, "[^A-Za-z0-9_.-]", "_");
         static string IconPath(LightDef d) => Path.Combine(Plugin.CacheDir, IconFile(d));
 
@@ -410,7 +411,8 @@ namespace F45Redux
         {
             try
             {
-                try { var old = Path.Combine(Plugin.CacheDir, OldIconFile(d)); if (File.Exists(old)) File.Delete(old); } catch (Exception) { }
+                foreach (var name in OldIconFiles(d))
+                    try { var old = Path.Combine(Plugin.CacheDir, name); if (File.Exists(old)) File.Delete(old); } catch (Exception) { }
                 if (!File.Exists(IconPath(d))) { IconStates[d.id] = "not made yet (it is drawn the first time the Vendo shows it)"; return; }
                 var tex = new Texture2D(2, 2, TextureFormat.RGBA32, true) { name = "F45 " + d.name + " icon" };
                 if (!ImageConversion.LoadImage(tex, File.ReadAllBytes(IconPath(d)), true) || tex.width != VendoFlinger.IconW || tex.height != VendoFlinger.IconH)
@@ -444,7 +446,7 @@ namespace F45Redux
         }
 
         /// <summary>the light drawn as the Vendo draws its items (VendoFlinger.MakeIcon's way: an orthographic 2:1 view of
-        /// the item, lit by its own light-probe values, laid on the Vendo's gray ground with a soft shadow)</summary>
+        /// the item, lit by the picture's own lights (IconStudio), laid on the Vendo's gray ground with a soft shadow)</summary>
         internal static IEnumerator MakeIcon(LightDef d)
         {
             IconStates[d.id] = "being drawn";
@@ -453,7 +455,8 @@ namespace F45Redux
             while (k != null && !k.Ready && !k.Failed && Time.realtimeSinceStartup - t0 < 60f) yield return null;
             GameObject camGo = null, model = null;
             RenderTexture rt = null;
-            Cubemap studio = null;
+            IconStudio studio = null;
+            Camera cam = null;
             int layer;
             try
             {
@@ -466,17 +469,10 @@ namespace F45Redux
                 layer = 31;
                 for (int i = 31; i >= 8; i--) if (string.IsNullOrEmpty(LayerMask.LayerToName(i))) { layer = i; break; }
                 foreach (var tr in model.GetComponentsInChildren<Transform>(true)) tr.gameObject.layer = layer;
-                var sh = new SphericalHarmonicsL2();
-                sh.AddAmbientLight(new Color(0.42f, 0.42f, 0.42f));
-                sh.AddDirectionalLight(IconKey.normalized, new Color(0.95f, 0.93f, 0.9f), 1.1f);
-                var mpb = new MaterialPropertyBlock();
-                mpb.CopySHCoefficientArraysFrom(new[] { sh });
                 var bounds = new Bounds(); bool anyR = false;
                 foreach (var r in model.GetComponentsInChildren<MeshRenderer>(true))
                 {
-                    r.lightProbeUsage = LightProbeUsage.CustomProvided;
-                    r.reflectionProbeUsage = ReflectionProbeUsage.BlendProbes;      // the studio probe below (metal is dark without one)
-                    r.SetPropertyBlock(mpb);
+                    IconStudio.Prepare(r);      // with the studio probe below (metal is dark without a reflection)
                     if (!r.enabled || !r.gameObject.activeInHierarchy) continue;
                     if (!anyR) { bounds = r.bounds; anyR = true; } else bounds.Encapsulate(r.bounds);
                 }
@@ -484,17 +480,17 @@ namespace F45Redux
                 // 4.3 fix: a reflection for the metal (the lights' Alloy metal maps): the icon is drawn 6 km under the level,
                 // far from any probe, where metal reflected nothing and drew nearly black. A small studio: a gray sky
                 // brighter above, a darker floor, and a soft highlight from the key light's side, the same in every level
-                studio = StudioCube(IconKey.normalized);
+                studio = new IconStudio(camGo.transform, model.transform.rotation * IconKey, true, layer);
                 var pgo = new GameObject("F45 flashlight icon reflection") { layer = layer };
                 pgo.transform.SetParent(camGo.transform, false);
                 pgo.transform.position = bounds.center;
                 var probeC = pgo.AddComponent<ReflectionProbe>();
                 probeC.mode = ReflectionProbeMode.Custom;
-                probeC.customBakedTexture = studio;
+                probeC.customBakedTexture = studio.Cube;
                 probeC.size = Vector3.one * 4f;
                 probeC.importance = 1000;
                 probeC.blendDistance = 0f;
-                var cam = camGo.AddComponent<Camera>();
+                cam = camGo.AddComponent<Camera>();
                 var view = model.transform.rotation * Quaternion.Euler(IconPitch, IconYaw, 0f);
                 camGo.transform.rotation = view;
                 camGo.transform.position = bounds.center - view * Vector3.forward * 2f;
@@ -505,49 +501,27 @@ namespace F45Redux
                     var lp = camGo.transform.InverseTransformPoint(c);
                     hx = Mathf.Max(hx, Mathf.Abs(lp.x)); hy = Mathf.Max(hy, Mathf.Abs(lp.y));
                 }
-                rt = new RenderTexture(VendoFlinger.IconW, VendoFlinger.IconH, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB) { name = "F45 flashlight icon", antiAliasing = 4 };
-                rt.Create();
-                cam.stereoTargetEye = StereoTargetEyeMask.None;
-                cam.orthographic = true;
-                cam.aspect = IconAspect;
+                rt = IconStudio.Target("F45 flashlight icon");
+                IconStudio.Setup(cam, rt, IconAspect, layer);
                 cam.orthographicSize = Mathf.Max(hy, hx / cam.aspect) * 1.12f;
                 cam.nearClipPlane = 0.01f; cam.farClipPlane = 5f;
-                cam.clearFlags = CameraClearFlags.SolidColor;
-                cam.backgroundColor = new Color(0f, 0f, 0f, 0f);
-                cam.cullingMask = 1 << layer;
-                cam.allowHDR = false; cam.allowMSAA = true;
-                cam.targetTexture = rt;
-                cam.aspect = IconAspect;           // again after the target: kept as set, not the texture's 2:1
                 IconEmitterX[d.id] = cam.WorldToViewportPoint(l.Light.transform.position).x;     // the emitter end: left (< 0.5)
-                var data = camGo.AddComponent<UniversalAdditionalCameraData>();
-                data.renderPostProcessing = false;
-                data.renderShadows = false;
-                data.antialiasing = AntialiasingMode.None;
             }
             catch (Exception e)
             {
                 IconStates[d.id] = "could not be drawn (" + e.Message + ")";
                 Plugin.Log.LogWarning($"[F45] {d.name} icon: {IconStates[d.id]}");
                 Cleanup(camGo, model, rt);
-                if (studio != null) UnityEngine.Object.Destroy(studio);
+                studio?.Dispose();
                 Icons[d.id] = null;
                 yield break;
             }
-            yield return new WaitForEndOfFrame();
-            yield return new WaitForEndOfFrame();
+            yield return null;
             // framed as the game's items: the drawn outline centered and refit (the first fit is from the box's corners)
-            var prev = RenderTexture.active;
             string framing = "first fit";
-            Texture2D probe = null;
             try
             {
-                var cam = camGo.GetComponent<Camera>();
-                RenderTexture.active = rt;
-                probe = new Texture2D(VendoFlinger.IconW, VendoFlinger.IconH, TextureFormat.RGBA32, false);
-                probe.ReadPixels(new Rect(0, 0, VendoFlinger.IconW, VendoFlinger.IconH), 0, 0, false);
-                probe.Apply(false);
-                RenderTexture.active = prev;
-                if (Outline(probe.GetPixels32(), out var box))
+                if (Outline(studio.Shoot(cam, rt), out var box))
                 {
                     float size = cam.orthographicSize, uy = 2f * size / VendoFlinger.IconH, ux = 2f * size * cam.aspect / VendoFlinger.IconW;
                     float cx = (box.xMin + box.xMax) * 0.5f - VendoFlinger.IconW * 0.5f, cy = (box.yMin + box.yMax) * 0.5f - VendoFlinger.IconH * 0.5f;
@@ -557,21 +531,13 @@ namespace F45Redux
                 }
             }
             catch (Exception e) { framing = "refit skipped (" + e.Message + ")"; }
-            finally { RenderTexture.active = prev; if (probe != null) UnityEngine.Object.Destroy(probe); }
-            yield return new WaitForEndOfFrame();
-            yield return new WaitForEndOfFrame();
-            Texture2D shot = null;
+            yield return null;
             try
             {
-                RenderTexture.active = rt;
-                shot = new Texture2D(VendoFlinger.IconW, VendoFlinger.IconH, TextureFormat.RGBA32, false);
-                shot.ReadPixels(new Rect(0, 0, VendoFlinger.IconW, VendoFlinger.IconH), 0, 0, false);
-                shot.Apply(false);
-                RenderTexture.active = prev;
-                var raw = shot.GetPixels32();
+                var raw = studio.Shoot(cam, rt);
                 if (Outline(raw, out var fin)) IconFills[d.id] = new Vector2(fin.width / (float)VendoFlinger.IconW, fin.height / (float)VendoFlinger.IconH);
                 var px = VendoFlinger.Compose(raw, out string how);
-                how += "; " + framing;
+                how += "; " + framing + "; " + IconStudio.LastLighting;
                 var tex = new Texture2D(VendoFlinger.IconW, VendoFlinger.IconH, TextureFormat.RGBA32, true) { name = "F45 " + d.name + " icon" };
                 tex.SetPixels32(px);
                 tex.Apply(true, false);
@@ -588,43 +554,9 @@ namespace F45Redux
             }
             finally
             {
-                RenderTexture.active = prev;
-                if (shot != null) UnityEngine.Object.Destroy(shot);
                 Cleanup(camGo, model, rt);
-                if (studio != null) UnityEngine.Object.Destroy(studio);
+                studio?.Dispose();
             }
-        }
-
-        /// <summary>the icon's reflection: 32 px faces, gray 0.25 below to 0.85 above, and a soft highlight toward key</summary>
-        static Cubemap StudioCube(Vector3 key)
-        {
-            const int N = 32;
-            var cube = new Cubemap(N, TextureFormat.RGBA32, false) { name = "F45 icon studio" };
-            var px = new Color[N * N];
-            for (int f = 0; f < 6; f++)
-            {
-                for (int y = 0; y < N; y++)
-                    for (int x = 0; x < N; x++)
-                    {
-                        float u = (x + 0.5f) / N * 2f - 1f, v = (y + 0.5f) / N * 2f - 1f;
-                        Vector3 dir;
-                        switch (f)
-                        {
-                            case 0: dir = new Vector3(1f, -v, -u); break;
-                            case 1: dir = new Vector3(-1f, -v, u); break;
-                            case 2: dir = new Vector3(u, 1f, v); break;
-                            case 3: dir = new Vector3(u, -1f, -v); break;
-                            case 4: dir = new Vector3(u, -v, 1f); break;
-                            default: dir = new Vector3(-u, -v, -1f); break;
-                        }
-                        dir.Normalize();
-                        float g = 0.25f + 0.6f * Mathf.Clamp01(0.5f + 0.5f * dir.y) + 0.35f * Mathf.Pow(Mathf.Clamp01(Vector3.Dot(dir, key)), 8f);
-                        px[y * N + x] = new Color(g, g, g * 0.98f, 1f);
-                    }
-                cube.SetPixels(px, (CubemapFace)f);
-            }
-            cube.Apply(false, false);
-            return cube;
         }
 
         /// <summary>the drawn item's box in a picture with a clear background (alpha, or the color where alpha was lost)</summary>

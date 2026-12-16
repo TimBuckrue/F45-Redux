@@ -49,6 +49,8 @@ namespace F45Redux
             _out = Arg("-f45-autotest-out") ?? Path.Combine(Paths.BepInExRootPath, "f45_autotest");
             _return = Array.IndexOf(a, "-f45-autotest-return") >= 0;
             ReadBenchArgs();
+            // a silent run (someone else using the PC): this mod's sounds play through Unity's listener
+            if (Array.IndexOf(a, "-f45-autotest-mute") >= 0) AudioListener.volume = 0f;
             // the player keeps running when the window loses focus (someone else using the PC): the self-test only
             Application.runInBackground = true;
             var go = new GameObject("F45 autotest");

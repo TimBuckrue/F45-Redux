@@ -55,7 +55,7 @@ namespace F45Redux
         }
 
         /// <summary>4.3: a file the plugin writes into the cache folder at run time, not the extractor: the Vendo's icons
-        /// (vendo_*.png at the top: vendo_thing_flinger_3x1.png, 4.2's vendo_thing_flinger.png, vendo_light_*.png) and
+        /// (vendo_*.png at the top: vendo_thing_flinger_3x1_lit.png, 4.2's vendo_thing_flinger.png, vendo_light_*.png) and
         /// anything in a runtime\ subfolder. The cache check and the extractor's manifest leave them out
         /// (tools\f45x\verify.py, is_runtime_file, says the same).</summary>
         internal static bool IsRunTimeFile(string rel)

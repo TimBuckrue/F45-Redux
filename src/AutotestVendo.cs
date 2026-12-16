@@ -110,8 +110,9 @@ namespace F45Redux
                     var corner = px[2 * t.width + 2];
                     int differs = px.Count(p => System.Math.Abs(p.r - 134) + System.Math.Abs(p.g - 134) + System.Math.Abs(p.b - 132) > 60);
                     float share = (float)differs / px.Length;
-                    iconOk = t.width == VendoFlinger.IconW && t.height == VendoFlinger.IconH && System.Math.Abs(corner.r - 134) < 12 && System.Math.Abs(corner.b - 132) < 12 && share > 0.04f && share < 0.8f;
-                    iconDetail += $"; {t.width}x{t.height}, corner {corner}, item and shadow cover {share * 100:F1} % (pass 4-80 %)";
+                    float black = differs > 0 ? (float)px.Count(p => p.r < 6 && p.g < 6 && p.b < 6) / differs : 1f;
+                    iconOk = t.width == VendoFlinger.IconW && t.height == VendoFlinger.IconH && System.Math.Abs(corner.r - 134) < 12 && System.Math.Abs(corner.b - 132) < 12 && share > 0.04f && share < 0.8f && black < 0.25f;
+                    iconDetail += $"; {t.width}x{t.height}, corner {corner}, item and shadow cover {share * 100:F1} % (pass 4-80 %), pure black {black * 100:F1} % of it (pass under 25 %)";
                     try { File.Copy(iconPath, Path.Combine(_out, "F45_vendo_thing_flinger_icon.png"), true); } catch (Exception) { }
                 }
                 Destroy(t);
@@ -120,10 +121,10 @@ namespace F45Redux
             // 4.3: the same shape as the game's own pictures in the same list, drawn as they are for the Vendo's 3:1 item
             // page, and 4.2's picture (true to 2:1, shown stretched) gone from the cache
             float ours = VendoFlinger.Icon != null ? VendoFlinger.Icon.rect.width / VendoFlinger.Icon.rect.height : 0f;
-            bool oldGone = !File.Exists(Path.Combine(Plugin.CacheDir, VendoFlinger.OldIconFile));
+            bool oldGone = VendoFlinger.OldIconFiles.All(o => !File.Exists(Path.Combine(Plugin.CacheDir, o)));
             Check("its icon has the aspect of the game's own item icons in the same list", aspects.Count > 0 && aspects.All(x => Mathf.Abs(x - ours) < 0.01f) && oldGone,
                   $"ours {(VendoFlinger.Icon != null ? $"{VendoFlinger.Icon.rect.width:0}x{VendoFlinger.Icon.rect.height:0}" : "none")} ({ours:0.###}:1), drawn for {VendoFlinger.IconShownAspect:0}:1 as shown on the item page; " +
-                  $"the game's in Tools and Toys: {(gameAspects.Count == 0 ? "none read" : string.Join(", ", gameAspects.ToArray()))}; {VendoFlinger.OldIconFile} gone {oldGone}; framing: {VendoFlinger.IconFraming}");
+                  $"the game's in Tools and Toys: {(gameAspects.Count == 0 ? "none read" : string.Join(", ", gameAspects.ToArray()))}; {string.Join(", ", VendoFlinger.OldIconFiles)} gone {oldGone}; framing: {VendoFlinger.IconFraming}");
             // 4.3: with the icons drawn and 4.2's deleted, the start-up check (the same call FirstRun.Start makes) still
             // judges the cache good, so the next start does not convert again (4.3.0's first runs did)
             {
@@ -151,6 +152,8 @@ namespace F45Redux
             float upright = Vector3.Angle(f.transform.up, Vector3.up);
             Check("it stands in front of the Vendo, facing away from it, upright, on the ground", v != null && ahead > 0.3f && facing < 2f && upright < 2f && VendoFlinger.PlacedOnGround,
                   $"{VendoFlinger.PlaceNote}; {ahead:F2} m in front of the Vendo's origin, {facing:F1} degrees from its facing, {upright:F1} degrees from upright");
+            Check("placed clear of the Vendo's spawn shelf fully out", VendoFlinger.ShelfNote.StartsWith("spawn shelf", StringComparison.Ordinal) && VendoFlinger.ShelfReached > 0f,
+                  VendoFlinger.ShelfNote);
             var rest0 = f.transform.position;
             yield return StartCoroutine(WaitGame(2f));
             float drop = rest0.y - f.transform.position.y;
@@ -166,6 +169,29 @@ namespace F45Redux
             yield return StartCoroutine(Picture(kit, "vendo_flinger", f.transform.position - ff * 1.6f + Vector3.up * 1.5f, f.transform.position + Vector3.up * 0.7f, 60f));
 
             Stage("throwing a clay pigeon", 120f);
+            // the Indoor Range has walls overhead near its Vendo: the thrower is turned (as a player would turn it) to the
+            // first heading whose launch path is clear for 3 m, so the clay pigeon is not broken by a wall before the shot
+            {
+                var pivot = f.transform.position; var m0 = f.Muzzle.position - pivot; var d0 = f.Muzzle.forward;
+                string turned = "no clear heading found, left as placed";
+                foreach (float yaw in new[] { 0f, 90f, -90f, 180f, 45f, -45f, 135f, -135f })
+                {
+                    var rotY = Quaternion.AngleAxis(yaw, Vector3.up) * f.transform.rotation;
+                    var turn = Quaternion.AngleAxis(yaw, Vector3.up); var from = pivot + turn * m0; var launch = turn * d0;
+                    bool hit = Physics.SphereCastAll(from, 0.2f, launch, 3f, ~0, QueryTriggerInteraction.Ignore).Any(h => h.collider != null && !h.collider.transform.IsChildOf(f.transform));
+                    if (hit) continue;
+                    if (yaw != 0f)
+                    {
+                        f.transform.rotation = rotY;
+                        if (f.RB != null) { f.RB.rotation = rotY; f.RB.linearVelocity = Vector3.zero; f.RB.angularVelocity = Vector3.zero; }
+                        Physics.SyncTransforms();
+                    }
+                    turned = (yaw == 0f ? "clear as placed" : $"turned {yaw:0} degrees for a clear path") + $", muzzle {from} throwing along {launch}";
+                    break;
+                }
+                Log("the launch path: " + turned);
+                yield return StartCoroutine(WaitGame(0.5f));
+            }
             yield return StartCoroutine(WaitReady(f, true));
             var pb = f.BtnStartNow != null ? f.BtnStartNow.GetComponent<F45PanelButton>() : null;
             int fired = f.Thrown;
