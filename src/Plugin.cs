@@ -31,9 +31,11 @@ namespace F45Redux
     {
         public const string Guid = "retubed.mods.f45redux";
         public const string Name = "F45-Redux";
-        public const string Version = "4.2.0";
-        public const string MinExtractor = "2.9.0";
-        public const int CacheFormat = 7;
+        public const string Version = "4.3.0";
+        // 4.3: cache format 8, extractor 2.11.0 (H3VR's flashlights under lights/): an older cache is converted again once.
+        // 2.11.1: the trees' wind mask at its real values (2.11.0 kept only 0 or 1)
+        public const string MinExtractor = "2.11.1";
+        public const int CacheFormat = 8;
 
         internal static Plugin Instance;
         internal static ManualLogSource Log;
@@ -154,6 +156,7 @@ namespace F45Redux
             {
                 h = new Harmony(Guid);
                 Patches.Apply(h);
+                VendoLights.Patch(h);         // 4.3: the flashlights in the Vendo (its own failure leaves the levels on)
             }
             catch (Exception e)
             {
@@ -165,6 +168,8 @@ namespace F45Redux
             F45Textures.Check();
             F45SettingsPage.Install();
             Registration.Hook();
+            VendoLights.Hook();
+            PoseFiles.LoadBuiltIn();      // 4.3: the built-in hand poses, one log line
             SceneManager.sceneLoaded += OnSceneLoaded;
             Log.LogInfo($"F45-Redux {Version} is on. Converted levels: {CacheDir} ({Manifest.total_bytes / 1048576} MB, extractor {Manifest.extractor}, made {Manifest.created}).");
 #if !RELEASE

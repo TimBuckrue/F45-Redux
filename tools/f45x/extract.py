@@ -482,17 +482,21 @@ class Extractor:
             for mo in mats:
                 if mo is not None and (lv.shader_name(mo).startswith("Alloy/Vertex Blend") or plain):
                     is_bake = True
+            # 2.11 (cache format 8): the trees' vertex colors are kept, all four channels as H3VR has them. H3VR's
+            # NatureManufacture tree shaders read red as the wind mask (0 at the foot, about 1 at the top); the others may
+            # carry branch phase or flutter. Stored for a later version; 4.3's plugin does not put them on the meshes.
+            wind = not is_bake and any(mo is not None and lv.shader_name(mo).startswith("NatureManufacture Shaders/") for mo in mats)
             wm = lv.world_of_go(g)
             if sbi["subMeshCount"] > 0:
                 md = MS.extract(self.mcache, mesh_obj, sbi["firstSubMesh"], sbi["subMeshCount"], None,
-                                want_colors=is_bake, want_uv1=is_bake)
+                                want_colors=is_bake or wind, want_uv1=is_bake)
                 space = "world"
             elif body is not None:
                 rel = umath.mul(umath.inverse(lv.world_of_go(body)), wm)
-                md = MS.extract(self.mcache, mesh_obj, matrix=rel)
+                md = MS.extract(self.mcache, mesh_obj, matrix=rel, want_colors=wind)
                 space = "body"
             else:
-                md = MS.extract(self.mcache, mesh_obj, matrix=wm, want_colors=is_bake, want_uv1=is_bake)
+                md = MS.extract(self.mcache, mesh_obj, matrix=wm, want_colors=is_bake or wind, want_uv1=is_bake)
                 space = "world"
             if md.vcount == 0:
                 continue
@@ -508,7 +512,15 @@ class Extractor:
             baked = any(self.materials[m].get("kind") == "bake" for m in mat_ids if m >= 0)
             if is_bake and len(mat_ids) == 1 and mat_ids[0] in self.detail_info and not self.opts.get("no_detail"):
                 mat_ids = self.detail_split(md, mat_ids[0], orig_uv, path)
+            if wind and md.col and len(md.col) == md.vcount:
+                # 2.11.1: UnityPy gives an uncompressed mesh's 8-bit colors as 0-255 (a compressed mesh's as 0-1), and
+                # the cache stores 0-1 scaled to a byte. 2.11.0 stored 0-255 as is, so every nonzero mask became 255
+                # and H3VR's graded mask (0 at the foot, rising to about 1 at the top) was lost
+                top = max(max(c) for c in md.col)
+                md.col_out = [tuple(v / 255.0 for v in c) for c in md.col] if top > 1.0 + 1e-6 else md.col
             mid = self.store_mesh(md, keep_tangents=not baked)
+            if wind and md.col_out:
+                self.mesh_index[mid]["wind"] = True       # the plugin leaves these colors off the mesh (see above)
             key = ("R", mid, tuple(mat_ids), space, path if space == "body" else "")
             rec = self.rend_by_key.get(key)
             if rec is None:
@@ -1066,6 +1078,16 @@ class Extractor:
             self.log(f"  H3VR's pooled audio sources: {', '.join(sorted(self.breakables['pools']))}")
         for i, b in enumerate(self.bodies):
             b["id"] = i
+        # 2.11 (plugin 4.3): H3VR's flashlight attachments for the Vendo, in their own files under lights/
+        self.lights = None
+        if not self.opts.get("no_lights"):
+            self.log("flashlights (H3VR's attachments)")
+            from . import lights as LT
+            try:
+                self.lights = LT.extract(self, self.install, files, self.log)
+            except Exception as e:
+                self.warn(f"the flashlights could not be converted ({e.__class__.__name__}: {e}); the Vendo has none")
+            self.report["lights"] = self.lights
         self.log("environment")
         envs = {"day": self.environment(day, "day"), "night": self.environment(night, "night")}
         pts = self.points(day)
@@ -1080,7 +1102,8 @@ class Extractor:
         scene = dict(format=FORMAT_VERSION, extractor=EXTRACTOR_VERSION, levels=levels, environment=envs, points=pts,
                      ambience=amb, textures=textures, materials=self.materials, meshes=self.mesh_index,
                      renderers=self.renderers, lodgroups=self.lodgroups, colliders=self.colliders, bodies=self.bodies,
-                     props=self.props, items=self.items, breakables=getattr(self, "breakables", None))
+                     props=self.props, items=self.items, breakables=getattr(self, "breakables", None),
+                     lights=getattr(self, "lights", None))
         stats = self.stats(scene)
         scene["stats"] = stats
         data = json.dumps(scene, indent=1, sort_keys=False).encode("utf-8")

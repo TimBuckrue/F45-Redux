@@ -8,8 +8,8 @@
 // FistVR.PerformanceOptions, OptionsScreen_Quality and the Friendly 45 scenes' post-processing profiles):
 //   Shadow Quality   = H3VR's "Select Level" (its developer note: the level "primarily effects lighting quality ...
 //                      shadow distance, and shadow quality"): Ultra, High, Medium, Turbo Potato (3.8: H3VR's Low and
-//                      Potato, also without shadows, were the same as Turbo Potato here and are no longer listed); default
-//                      High. Shadow values per level after RefreshQuality (cascade splits forced to 0.0159/0.173/0.42,
+//                      Potato, also without shadows, were the same as Turbo Potato here and are no longer listed); H3VR's
+//                      default High, the mod's default Medium (4.3, the owner). Shadow values per level after RefreshQuality (cascade splits forced to 0.0159/0.173/0.42,
 //                      two-cascade split 0.1): see ShadowLevels.
 //   Texture Quality  = 3.0 to 4.0 had a row of its own here (Full, Half, Quarter, Eighth Res: top mip levels left out of
 //                      every cache texture). 4.1: removed; the level's world textures follow RETUBED's Texture Quality
@@ -58,7 +58,7 @@ namespace F45Redux
         internal static readonly string[] PostNames = { "H3VR2", "H3VR" };
         /// <summary>3.8: the level without sun shadows (H3VR's Low, Potato, and Turbo Potato; only Turbo Potato is listed)</summary>
         internal const string ShadowOffName = "Turbo Potato";
-        internal const string DefaultShadow = "High", DefaultPost = "H3VR";
+        internal const string DefaultShadow = "Medium", DefaultPost = "H3VR";
         /// <summary>the config section of these settings (4.2: renamed from OldName.Section, carried over by Plugin.MoveOldSection)</summary>
         internal const string Section = "F45-Redux Settings";
 
@@ -72,7 +72,7 @@ namespace F45Redux
             // first entry (BepInEx's AcceptableValueList would turn an unknown value into "Ultra")
             string rawShadow = RawValue(c, Section, "ShadowQuality") ?? RawValue(c, OldName.Section, "ShadowQuality");
             CfgShadow = c.Bind(Section, "ShadowQuality", DefaultShadow,
-                new ConfigDescription("Shadows in these levels: Ultra (4 cascades, 320 m), High (2 cascades, 160 m; H3VR's default), Medium (1 cascade, 80 m), Turbo Potato (none). H3VR's names; its Low and Potato also had no shadows and read as Turbo Potato. Also on the 'F45-Redux' page of the in-game Configure app.",
+                new ConfigDescription("Shadows in these levels: Ultra (4 cascades, 320 m), High (2 cascades, 160 m; H3VR's default), Medium (1 cascade, 80 m; the default here), Turbo Potato (none). H3VR's names; its Low and Potato also had no shadows and read as Turbo Potato. Also on the 'F45-Redux' page of the in-game Configure app.",
                     new AcceptableValueList<string>(ShadowNames)));
             if (rawShadow != null && RemovedShadowNames.TryGetValue(rawShadow, out var mapped))
             {

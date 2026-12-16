@@ -10,6 +10,7 @@ Paths below are relative to this repository unless they start with `<RETUBED>`, 
 | `src\*.cs` | The BepInEx 5 plugin. |
 | `src\FirstRun.cs`, `src\CacheStore.cs`, `src\ProgressRelay.cs` | The first start. It finds the cache, runs the extractor, and relays its progress. |
 | `src\Rename.cs` | What carries over from the mod's old name, Friendly 45 Range. |
+| `src\Lights.cs`, `src\VendoLights.cs`, `tools\f45x\lights.py` | H3VR's flashlights in the Vendo (4.3). |
 | `src\Autotest*.cs` | The self-test and the benchmark. The release build leaves them out. |
 | `tools\extract_f45.py`, `tools\f45x\` | The extractor. It runs on RETUBED's own Python. |
 | `tools\build.py` | Compiles the plugin with RETUBED's compiler. |
@@ -154,7 +155,7 @@ python -m unittest discover -s tools\tests
   It covers missing, partial, old, damaged, and locked caches, moving an old cache, the progress lines, and what
   carries over from the old name: the cache, the config file, and finding an old copy.
 - `test_convert.py` runs the first start outside the game with the plugin's own classes. It moves a cache of the old
-  name, and with `F45_FULL=1` it converts the levels.
+  name, converts a 4.2 cache again, and with `F45_FULL=1` it converts the levels.
 - `test_extractor.py` runs the extractor on RETUBED's Python as the plugin does. It checks the imports, H3VR not
   found, a wrong folder, the lock, and stopping with the game.
 - `test_package.py` makes the zip, installs it with RETUBED's own mod manager into a temporary folder, and checks the
@@ -173,9 +174,87 @@ own Indoor Range instead, returns to the Hub, and quits.
 Indoor Range, spawns a Thing Flinger through the Vendo, throws and breaks a clay pigeon, clears it, spawns another, returns
 to the Hub, checks that nothing of it is left, and quits.
 
+`-f45-autotest lights` tests H3VR's flashlights in the Vendo, and the trees' wind mask kept in the cache. It checks the
+Vendo's list in the Hub, loads the game's own
+Indoor Range, draws the six icons, spawns each light through the Vendo, switches it on and off, attaches it to a rail of
+a spawned M4A1 and detaches it, holds one in a hand, clears them, then spawns one in Spooky 45 Range and photographs
+its beam. It returns to the Hub, checks that nothing of them is left, and quits.
+
 `-f45-bench` with `-f45-autotest day` or `night` runs only the benchmark. It draws two eye views at a headset's
 resolution from fixed spots and writes `F45_<level>_bench.csv` and `.json` beside the pictures. `-f45-bench-also` runs
 it after the full self-test. The options are in the header of `src\AutotestBench.cs`.
 
 `-f45-no-steam` makes the first start search only `General.H3VRPath`. It is for testing the "H3VR was not found" path
 on a PC that has H3VR. It works in both builds.
+
+## Hand pose files
+
+A JSON file in `<BepInEx>\config\F45Redux\poses` replaces the hand pose of one group of grab points, for both hands.
+The format is described at the top of `src\HandPoseFile.cs`. Only these names are read.
+
+For each name, the pose used is the first of these that exists:
+1. a good file of that name in `<BepInEx>\config\F45Redux\poses`, a player's or an author's own, reloaded live;
+2. the mod's built-in pose of that name, from `poses\` in this repository;
+3. the pose the mod computes (the pots' bodies) or the pose it borrows from one of the game's items (all others).
+
+| File | Grab points | Built in | Without either |
+| --- | --- | --- | --- |
+| `ClayPotSmall_Body.json`, `ClayPotLarge_Body.json` | a pot held by its body (`F45 grip side R k`, `F45 grip side L k`) | yes | the pose the mod computes |
+| `ClayPotSmall_Rim.json`, `ClayPotLarge_Rim.json` | a pot held by its rim (`F45 grip k`) | yes, the left hand | the borrowed plate pose |
+| `SodaCanSarge_Grip.json` | the soda can (`F45 grip 0`) | no | the borrowed glass pose |
+| `ClayPigeonSmall_Grip.json`, `ClayPigeonLarge_Grip.json` | a clay pigeon's edge (`F45 grip k`) | no | the borrowed plate pose |
+| `SteelPlate10InchRound_Grip.json` | the small steel plate, both faces (`F45 grip k`, `F45 grip back k`) | no | the borrowed plate pose |
+| `TacticalFlashlight_Grip.json`, `KlashLight_Grip.json` | those two flashlights (`F45 grip`) | yes | the borrowed laser pose |
+| `SureglowLight_Grip.json`, `CompactFlashlight1_Grip.json`, `CompactFlashlight2_Grip.json`, `ScoutFlashlight_Grip.json` | the other flashlights (`F45 grip`) | no | the borrowed laser pose |
+
+- The mod reads a file when its grab points are made, and again when it changes. It checks four times a second while
+  one of its levels is up, and while the flashlights are in a level. A hand that holds the prop shows the change at
+  once.
+- A borrowed pose belongs to one of the game's items and is shared with others, so it is never changed. With a file
+  or a built-in pose, the group's grab points get a pose of their own. Deleting the file brings the built-in pose back,
+  or the borrowed or computed one where there is none.
+- A bad file is ignored with one line in the log. The pose stays as it was. When the file is bad from the start, the
+  built-in pose is used, or the borrowed or computed one.
+- A file's hold means the same on every grab point of its group. The copies around a prop are the first one turned
+  about the prop's axis, and the plate's back face is the front one turned over. A pose made on any of them fits all.
+- A file with only one hand gets the other one by mirroring. The mirror plane is the one the borrowed pose's own two
+  hands use. For the pots' rims that is the pot's radial plane, the grab point's local x-y plane, not the game's default
+  y-z plane. A file that has both hands is used as it is.
+- The body grips' hold is relative to the grab points as the glove fit places them for the computed pose.
+- `-f45-dump-poses` writes each name's pose without a file into `poses\builtin` when its first grab point is made: the
+  built-in pose where there is one, else the computed or borrowed one, both hands, with a note saying which. The mod
+  never reads that folder. Copy a file up into `poses` to start a change from it. It works in both builds.
+
+### Built-in poses
+
+The built-in poses are the files in `poses\` in this repository. `tools\build.py` embeds every `*.json` there in the
+DLL, in both builds, as a resource `poses/<name>.json`. Nothing extra is installed. To add one, put the file in `poses\`
+with one of the names above and build again. The build checks each file first, the way the plugin reads it: a known
+name, valid JSON, `"format": 1`, at least one hand, a hold, known bone names, rotations of unit length, and positions
+in range. A bad file stops the build. At run time the plugin reads them once at start and logs one line that names
+them. One that still cannot be read gets one warning and is not used.
+
+A built-in pose is applied exactly as a file of the same name in the config folder would be. It is parsed by the same
+`HandPoseFile.TryParse`, with the group's mirror plane for a file with one hand, and copied into the same pose asset.
+The glove fit keeps placing the pots' body grab points from the computed pose, as it does with a file, so the grab
+points stay where they are.
+
+### For other plugins
+
+`src\PoseFiles.cs` also has public `Folder`, `FileFor(GrabPoint)`, `Subjects()`, `Counterpart(GrabPoint)`, and
+`MirrorAxis(GrabPoint)`. Any other plugin can read from them which file a grab point reads, which props have grab
+points, which grab point the other hand uses, and the local axis of the mirror plane through a grab point, without a
+reference to this mod.
+
+It also has public `Builds(string)`, `Build(string)`, and `Release(GameObject)`. They build one of this mod's objects
+for another plugin that asks, for example to look at its grab points. The flashlights have no prefab, so this is the
+only way to get one without spawning it. `Builds` is true for a flashlight's item reference id
+(`extref://friendly45.retubed/Item/Light_<ItemID>`). `Build` returns that light, in any level, the Hub too. It loads the
+flashlights' parts first if the level has none yet, as a spawn does, and returns null until they are in. The light is
+switched off and inactive, so it is never drawn and has no physics. It is in no list of the Vendo's, the save's, or the
+mod's. Its `F45 grip` has the pose a held light has: the file's, else the built-in one, else the borrowed laser pose. It is destroyed with the
+level, or by `Release`. A file saved for its grip is applied to every light at once, as any change to the file is.
+
+A pot's body grab points come in pairs, `F45 grip side R k` and `F45 grip side L k`. The two are mirror images, and
+all 16 copies of a hand share one frame. So a body file's hold means the same on every point of that hand, and a file
+with only the right hand gives the left one by the game's own mirror rule, with no conversion.

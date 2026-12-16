@@ -3,7 +3,10 @@
 This mod brings two levels of the first game, H3VR, to H3VR2's sandbox in RETUBED. They are **Friendly 45 Range** by
 day and **Spooky 45 Range** by night. Both appear in the Hub's sandbox panel next to the game's own levels.
 
-It also adds H3VR's clay thrower, the **Thing Flinger**, to the Vendo's targets in every sandbox level.
+It also adds H3VR's clay thrower, the **Thing Flinger**, to the Vendo in every sandbox level. It is in Tools and Toys,
+in the Friendly 45 folder.
+
+H3VR's six **flashlight attachments** are in the Vendo too, in Lasers and Lights. They snap to any Picatinny rail.
 
 <p align="center">
   <img src="docs/media/friendly45-comparison.webp" alt="The Friendly 45 Range in H3VR and in this mod, compared" width="720">
@@ -54,7 +57,7 @@ follows RETUBED's own Texture Quality setting.
 | --- | --- | --- |
 | General.H3VRPath | (empty) | H3VR's folder. Set it if the mod does not find H3VR through Steam. |
 | General.CachePath | (empty) | Where the converted levels are kept. Empty means `BepInEx\cache\F45Redux`. |
-| F45-Redux Settings.ShadowQuality | High | Ultra, High, Medium, or Turbo Potato, as H3VR names them. Turbo Potato has no shadows. |
+| F45-Redux Settings.ShadowQuality | Medium | Ultra, High, Medium, or Turbo Potato, as H3VR names them. Turbo Potato has no shadows. H3VR's own default is High. |
 | F45-Redux Settings.AmbientOcclusion | false | H3VR's "SSAO (CRAZY EXPENSIVE)" by day. |
 | F45-Redux Settings.PostProcessing | H3VR | `H3VR` uses H3VR's color grading and bloom. `H3VR2` uses the game's own picture. |
 | Graphics.LodMode | Full | `Full` uses H3VR's levels of detail for trees. `Lod0` always uses the most detailed models. |
@@ -104,11 +107,14 @@ hand pose of an H3VR2 item with a similar shape.
 
 - The can is held like H3VR2's juice glass.
 - The pigeons and the plate are held by their edge, like H3VR2's plates.
-- The pots are held by the rim, with the same edge grip turned upright. They can also be palmed from the side, the way
-  H3VR2 holds its bowls.
+- The pots are held by the rim, with the same edge grip turned upright. Take one by its side and it is held by the body
+  with an open hand, at the height you took it.
 - The small steel plate can be held from either face, whichever way your hand meets it.
 
 The standees and the clay thrower have no single sensible grip. They are held wherever your hand takes them.
+
+The pots and two of the flashlights, the Tactical Flashlight and the KlashLight, have hand-made poses. A pose file in
+`BepInEx\config\F45Redux\poses` replaces any of them. See [docs\DEVELOPING.md](docs/DEVELOPING.md#hand-pose-files).
 
 ## Differences from H3VR
 
@@ -119,7 +125,7 @@ The standees and the clay thrower have no single sensible grip. They are held wh
 - **Ambient occlusion.** This is the mod's own effect with H3VR's settings, because H3VR's code cannot be shipped. It
   darkens corners and contact areas like H3VR's. It is not drawn at night, where it made no visible difference.
 - **Steel targets.** They are lit as painted steel with H3VR's colors. As metal they rendered black in H3VR2.
-- **Foliage.** Leaves do not sway or let light through.
+- **Foliage.** The trees do not sway in the wind, and leaves do not let light through.
 - **Ground.** H3VR blends four ground textures. Here the first one covers everything, and the other three are mixed
   over it where H3VR blends them. The textures stay sharp and the transitions stay soft.
 - **Distant hills.** They use one texture tinted to the original's average color.

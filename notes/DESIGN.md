@@ -1188,7 +1188,7 @@ The quality levels in `globalgamemanagers` (texture quality is Full Res on every
 
 | Row | Options (order) | Default | What each option means (H3VR's values) |
 | --- | --- | --- | --- |
-| Shadow Quality | Ultra, High, Medium, Low, Potato, Turbo Potato | High | H3VR's "Select Level" for these levels' shadows (table above): Ultra 4 cascades / 320 m / High (2048 map), High 2 / 160 m / High (2048), Medium 1 / 80 m / Medium (1024), Low, Potato, Turbo Potato: no realtime shadows. Custom is left out: it is H3VR's way to set the shadow values one by one, and these levels follow the named levels |
+| Shadow Quality | Ultra, High, Medium, Low, Potato, Turbo Potato | High (Medium from 4.3) | H3VR's "Select Level" for these levels' shadows (table above): Ultra 4 cascades / 320 m / High (2048 map), High 2 / 160 m / High (2048), Medium 1 / 80 m / Medium (1024), Low, Potato, Turbo Potato: no realtime shadows. Custom is left out: it is H3VR's way to set the shadow values one by one, and these levels follow the named levels |
 | Texture Quality | Full Res, Half Res, Quarter Res, Eighth Res | Full Res | Unity's texture quality (masterTextureLimit) names. H3VR has no row for it and uses Full Res on every level |
 | Ambient Occlusion | Off, On | Off (the user's wish; also H3VR's default) | H3VR's "SSAO (CRAZY EXPENSIVE)": PPv2 MSVO with the values above |
 
@@ -2728,3 +2728,399 @@ non-directional light within the Vendo's footprint moves to its face plus 0.25 m
 0.57 m, pointing as `LampAimFromVendo` says (the step moves it, never turns it); only the log line's "forward 0.297" and
 the check's expectation were wrong. `LampFromVendo` is now (0, 1.863, 0.57) and the lamp skips the 3.3 step: the same
 world position, now what the log and the check say.
+
+## Revision 4.3: the building tile and the pots held by the body
+
+### The sandbox panel while converting (`src\BuildingTile.cs`)
+On a first start the conversion takes a minute or two, and until 4.2 the sandbox panel showed nothing of the mod. Now
+`FirstRun.Start` begins a poll (every 0.5 s) that puts one tile into every `SandboxPanel` whose grid the panel's
+`Awake` has filled: an instance of the panel's own `_sandboxGridItemPrefab` in its `_sandboxGridContainer` (so the size
+and style are the other levels'), last in the grid, named `F45 building tile`. Its `Background` image gets a black
+sprite, its title and description are empty, and a TextMeshPro text in the title's font, centered on the picture and
+auto-sized, says "F45-Redux building," and "please wait..." on two lines. One tile: a level is one tile, and the
+placeholder stands for the mod. It is not selectable: its `SandboxGridItem` (whose `OnClick` would call
+`LoadSceneDefPage` with no level and fail in `SandboxPanelSceneDefPage.Load`) is destroyed, and every `Selectable`,
+`EventTrigger`, event handler, raycast target, and collider in it is switched off. No `SceneDef` exists for it, so it is
+in no content table, no vault scene, and no save. A panel built later (the Hub loaded again while converting) gets one by
+the same poll. `FirstRun.Activate` removes every tile (switched off at once, destroyed at the end of the frame) right
+before `Registration.AddToOpenPanels` adds the two levels, in the same frame, so a player at the panel sees the tile
+turn into the two levels. `FirstRun.Fail` (H3VR not found, a failed conversion, anything else) removes it too, and the
+error line is as before. Self-test: after a first start that converted, "the sandbox panel's placeholder tile was shown
+while converting and the levels replaced it".
+
+### The pots held by the body (`src\PotBodyGrip.cs`)
+The owner could only ever grab the rims. Cause: since 3.3 the pots' "side" grab points were the bowl's hold moved to the
+rim (palm point 24 to 25 mm in from the rim's outer edge and 55 to 56 mm below its top, then 15 mm up and 10 mm out from
+the glove fit, the thumb over the rim). The game did choose them for a hand at the side: 4.2's self-test put the pot's
+near side 30 mm in front of the palm at palm height and the game chose "F45 grip side 3" (small) and "side 4" (large),
+with distance multipliers 0.506 and 0.346. The hand then pulled the pot up until the rim sat in it, so every grab, rim
+or side, held the rim. Check "is held by its grab point" showed it only as "pose shown: False" next to the desktop rig's
+1.48 m hold error, which every item there has, the game's own juice glass included.
+
+Now the side grab points are on the body:
+- The pose is the game's relaxed hand (`HandPose.Default`) laid on the outer wall: the palm into the wall, the thumb up
+  along it, the fingers around the pot. The palm's bone centers sit 12 mm off the wall, and each finger and thumb joint
+  is bent about the bone's own axis so the next joint sits 11 mm from it (proximal to distal; the fingers are fitted to
+  the wall's radius at the top of the slide, where it is flattest). It is a `HandPoseAsset` made at runtime per pot size
+  (`F45_ClayPotSmall_Body`, `F45_ClayPotLarge_Body`). The bowl's grab point is still borrowed, for its grip sound only.
+- Each hand has its own 16 grab points around the pot (`F45 grip side R k`, `F45 grip side L k`, `allowHandedness`
+  Right or Left), placed at that hand's hover point while it holds the pot, so the game's distance (from the hover point)
+  is about 0 for a hand on the wall. No distance multiplier.
+- They are `Edge` grab points along the wall's slant: the hold slides along the middle half of the wall
+  (`AlignShapeOffset`), so the pot is held at the height the hand took it.
+- The glove fit (`PotBodyGrip.Fit`) poses the worn glove's skin with the pose at the middle and both ends of the slide
+  and moves the grips along the wall's normal, 10 mm in to 25 mm out, to the place nearest the wall where no skin is more
+  than 1 mm in the clay.
+- Offline (the game's scoring with the pose bones, the pots' profiles, and the hands' measured hover offsets): a hand in
+  a body pose scores 0 mm for its grip, the neighbors 33 to 57 mm; the rim grips' own poses still choose the rim (37 mm,
+  the nearest body grip 73 to 130 mm); a hand 15 mm off the wall, halfway between two grips, turned 20 degrees and
+  tilted 15 degrees, low, middle, or high, chooses a body grip (4 to 33 mm) every time. The hand covers about 130 mm of
+  the large pot's height and the thumb reaches over the small pot's rim at the top of its slide.
+- A distance grab still takes the rim (the body grips are near-only, as the side grips were).
+
+Self-test: new check "a hand closing on the side holds the body there, and a hand on the rim holds the rim (both
+hands)" per pot size (6 side and 4 rim approaches per hand, as above; the side passes only on a body grip of that hand
+held within 15 mm of the height it was taken). The exact-pose choice check skips grips of the other hand, and
+"is held by its grab point" accepts the body pose.
+
+### Hand pose files (`src\PoseFiles.cs`, `src\HandPoseFile.cs`)
+The body pose can be replaced by a file, so it can be adjusted by hand without a new build: `ClayPotSmall_Body.json`
+and `ClayPotLarge_Body.json` in `<BepInEx>\config\F45Redux\poses` (format 1: per hand the wrist's position and rotation
+in the grab point's frame, as "hold", and each bone's local rotation, in the game's own convention; one hand only
+gives the other by the game's mirror rule, HandAnimator's mirrored copy). The file is copied into the pose asset in
+place, so a held pot changes on the next frame (GrabPoint.UpdateBlendedPose copies mainPose every frame). Files are
+checked by write time 4 times a second, from F45Grips.Update, so only in the mod's levels. A bad file gives one warning
+and changes nothing; a removed file brings the computed pose back. The computed pose stays the fallback, and the glove
+fit (PotBodyGrip.Fit) keeps using it (Result.Computed), so the grab points do not move when a file changes and a file's
+hold is relative to them as placed. `-f45-dump-poses` writes the computed poses to `poses\builtin`. `PoseFiles` is
+public (Folder, FileFor, Subjects, Counterpart: R k <-> L k) for other plugins to read. The frames: copy k of a hand
+is copy 0 turned about the pot's axis (position and rotation), so a hold means the same on all 16 points of that hand
+and no conversion by `madeFor.grabPoint` is needed; R k and L k have the same rotation and mirror-image positions
+across the radial plane through copy k (measured offline for the large pot's copy 15 from the cache with a port of
+Build's placement: 0.04 mm, 0 degrees), so the game's mirror rule turns a right hold into the right left hold. Offline: the format's reader and writer were checked
+by a round trip of 25 poses (the relaxed hands and random ones), every bone within 0.00001 degrees, and the mirror rule
+against the game's own relaxed hands (bones 1 to 25 equal; the palm bone differs by 1 degree in the game's data).
+Only a run can show: the file applied in the level, the live change on a held pot, and the log lines.
+
+Every other grip group takes a file too (`<PropId>_Rim.json` for a pot's rim, `<PropId>_Grip.json` for the other props,
+`<light id>_Grip.json` for the flashlights; the list is in docs\DEVELOPING.md). Those groups borrow a game item's
+pose asset, which other items share, so a file never changes it: the group's grab points (PoseFiles.Use, from
+F45Grips.Attach and F45Light.AddGrip) get a pose asset of the mod's own filled from the file, and the borrowed one
+comes back when the file goes. The self-test's "pose shown" accepts that asset (PoseFiles.IsFilePose). A one-hand
+file's other hand is mirrored across the plane the borrowed asset's own hands use (HandPoseFile.MirrorAxisOf). Measured
+offline from the content for the rims' `_Generic_ThinPlate`: its left hold is its right hold mirrored across the grab
+point's local x-y plane (0.0 mm, the same rotation), not across the y-z plane of the game's default rule (157 mm off).
+On the pot the rim grip's local z is the rim's tangent, so that plane is the pot's radial plane through the grab point,
+and the y-z plane does not contain the pot's axis: a right hand made from a left one by the default rule sat on the
+large pot's rim turned about (thumb inside, little finger outside, joints up to 149 mm from the mirror image).
+
+## Revision 4.3: H3VR's flashlights (extractor 2.11.0, cache format 8: every cache is converted again once)
+
+The owner's request: H3VR's flashlight attachments 1:1, held with a proper hand pose, switched as in H3VR, snapping to
+the game's Picatinny rails like its own attachments. Code: `tools\f45x\lights.py`, `src\Lights.cs`,
+`src\VendoLights.cs`, `src\AutotestLights.cs`. H3VR's classes were read for field names and behavior only (ILSpy, into
+a scratch folder; nothing of it is in the repository).
+
+### What H3VR has
+Every prefab of H3VR's item bundles with a `Light`, or a script named like a light or laser, was listed
+(`StreamingAssets\assets_resources_objectids_*`, 14 bundles, about 1.5 s each to open).
+
+| H3VR object (ItemID, DisplayName) | Where | In scope? |
+| --- | --- | --- |
+| TacticalFlashlight, "Tactical Flashlight" | attachments bundle, `TacticalFlashLight` | yes |
+| KlashLight, "KlashLight" | `KleshFlashLight` | yes |
+| SureglowLight, "SureglowLight" | `SureGlowFlashLight` | yes |
+| CompactFlashlight1, "CompactFlashlight1" | `CompactFlashlight1` | yes |
+| CompactFlashlight2, "CompactFlashlight2" | `CompactFlashlight2` | yes |
+| ScoutFlashlight, "Scout Flashlight" | `ScoutFlashLight` | yes |
+| ANPEQ15, Perst3Laser | attachments bundle | no: a laser with an IR illuminator. Every light mode is LightIRContinuous, which H3VR's `IRLight` shows only through night vision. No visible light. |
+| LAMMK23, "LAM MK23" | attachments bundle | no: visible laser and light, but its mount is `Bespoke_LAM` (80), the Mk23's frame. It fits no Picatinny rail, and H3VR2 has no Mk23. |
+| MP5Fore_FlashLight, "MP5 Fore FlashLight" | smg bundle | no: an MP5 handguard (mount `MP5Foregrip`, 10), not a rail attachment |
+| MicroTorch | attachments bundle | no: a flame torch on a rail (`Microtorch`: fire damage, no light) |
+| LaserAttachment1 to 5 | attachments bundle | no: lasers only |
+| UtilityFlashlight, "Utility Flashlight" | toytargetstools bundle (`FlashLight`, FistVR.Flashlight) | no: a handheld light, not an attachment |
+| M3Carbine, HS10a | rifle and shotgun bundles | no: guns with a light built in |
+
+The six share one layout (TagAttachmentFeature 7, mount `Picatinny` 0, mass 0.2 kg, drag 0.1, angular drag 0.05):
+- the body meshes (Alloy/Core) and physics boxes (`Phys`), a trigger box `_Sensor` (FVRFireArmAttachmentSensor) under
+  the origin, the origin on the rail with the light above it and pointing along +Z;
+- `_Interface`, switched off in the prefab: a `LaserLightAttachment` (FVRFireArmAttachmentInterface) with four settings,
+  Off, On Low, On Med, On High (LightMode 0, 1, 1, 1; intensity ranges 0.5-1, 1-3, 2-6; angle range 40 to 15 degrees;
+  range 150 m), no laser, no colors, no zero distances; its `Light` and `LightParts`;
+- `LightEffectRoot` (the LightParts, switched off): the spot light `AlloySplotLight` (color 4.5, 4.5, 4.5, intensity 1,
+  range 150, angle 40, soft shadows, cookie `FlashLightCookie2`), a volumetric cone (`VolumetricLightMat`, Alloy additive,
+  texture `VolTExtures`), and a lens glow (`Sparks`, Alloy additive on Unity's sphere, tint 1, 0.926, 0.618 times 2);
+- `FlashlightFore` with a `Flashlight_Focus` (twisting it narrows the beam, ScrewRange 0 to 180 degrees);
+- a `PoseOverride` (0, 0.0336, -0.031), turned 46.8 degrees about X, the same on all six.
+
+What H3VR does (FistVR, read):
+- `FVRFireArmAttachment.AttachToMount` switches `_Interface` on. `DetachFromMount` switches it off. The light's state
+  lives in `LightParts`, which `DetachFromMount` does not touch. So a light keeps shining when it comes off the gun, and
+  only a mounted light can be switched.
+- `LaserLightAttachment.UpdateInteraction`, the hand holding the mounted light's interface: the upper face button in
+  streamlined mode (B/Y), or touchpad up. Released before 0.6 s, `ToggleSavedSettingActive` switches between Off (setting
+  0) and the saved setting (1, On Low, at first), with `LaserLightUI.AudEvent_Click` when turning on, `AudEvent_Clack`
+  when turning off (both `TG_Generic_RockerSwitchClick`, volume 0.08, pitch 1.0 and 0.8, pool GenericClose). Held for
+  0.6 s, it opens the `LaserLightUI` panel (resources.assets) to choose the setting. A/X or touchpad down detaches it into
+  the hand.
+- `FVRFireArmAttachmentInterface.OnAttach` and `OnDetach` play `Attachments_Attach` and `Attachments_Dettach` (volume 0.2,
+  pitch 1.0 to 1.1, GenericClose).
+- `UpdateFlashLightIntensityWidth`: angle and intensity are lerped by the focus (0 to 1), range from the setting. The
+  light's color stays as stored.
+- The light is registered with H3VR's AI manager as a spot light (Sosigs can notice it).
+- H3VR's hands have no per-item finger poses. An item's PoseOverride only places the controller.
+
+### What H3VR2 has (port\src, the game's content)
+- Attachments are `Attachment` components next to `VirtualRigidbody`, `Interactable`, and `Throwable`. Each has attach
+  points (shape, rail footprint `RailDimensions` along Z, compatible `MountTypeDef`s, a local point). `AttachmentMount`s
+  on guns carry their mounts. Hovering, fitting (`TryFit`, rail slots every 1 cm), snapping on release
+  (`Interactable_OnDrop` -> `TryAttach`), and detaching (Primary, A/X, on the held attachment) are the attachment's own.
+  When attached, its body becomes part of the gun's `CompoundRigidbody`.
+- Picatinny is `extref://footlong.base/1913Rail`. Rail mount transforms have +Y out of the rail: the M4A1's bottom rail
+  is turned 180 degrees about Z. Optics, which sit above their origin, use the identity attach point. Lasers and grips,
+  modeled hanging below it, turn theirs 180 degrees about Z. H3VR's lights sit above their origin, so theirs is the
+  identity.
+- The game's rail lasers (Laser_Nstar, OZLaser, and others): type LaserLight, `LaserAttachment` switches with Secondary
+  (B/Y) while its grab point is held. A mounted LaserLight attachment's grab points are off for direct grabs
+  (`GrabPointEnabledModifier`); the laser grab still takes it, and an `IAttachmentModifier.AllowDirectGrab` can allow
+  one.
+- H3VR2 has no flashlight attachment. Its lasers are the nearest items.
+- Saving: `AttachmentMount.SaveState` stores each attached object's index in the saved set. An object without a
+  `SerializableObjectRoot` is not in it (index -1), and restoring it returns nothing. Storing objects for the vault, the
+  player, and the InVentO collects only `SerializableObjectRoot`s.
+- URP (pipeline asset): additional lights per pixel (Forward+), additional-light shadows off, light cookies off.
+
+### What is built
+- **Extractor** (`lights.py`, after the props, about 3 s): the six prefabs as above, read with their type trees: the
+  body renderers (in the root's space, the mod's mesh and material rules), the physics boxes and capsules, the sensor, the
+  light, the LightParts renderers (the cone and the glow as unlit glow materials, the glow sphere as Unity's own sphere),
+  the settings, the focus, the PoseOverride, the sounds (decoded with FMOD as the levels' sounds), and the cookie's
+  brightness at 11 radii. Written under `lights\` (lights.json, meshes.bin, tex\, sfx\): 23 textures, 9 materials, 15
+  meshes, 3 sounds, 15.3 MB. Kept apart from the levels' files, so a level loads none of it. `verify.py` checks it.
+- **Plugin**: per scene, an `F45LightKit` loads the lights' parts the first time one is wanted and is destroyed with the
+  scene, with everything it made. `F45LightKit.Build` makes a light with the game's own components in the order of its
+  own attachments' prefabs: Rigidbody (H3VR's mass and drag), `VirtualRigidbody` (mass, and the item mass for recoil),
+  `Interactable`, `Throwable` (distance grab on), `Attachment` (type LaserLight, one Rail attach point at the origin
+  compatible with 1913Rail, footprint the body's Z extent, H3VR's sensor box as its mount trigger on the layer of the
+  game's mount triggers), and `F45Light`. It spawns switched off, as in H3VR.
+- **Holding**: one grab point with the hand pose of the game's Laser_Nstar (`_MainGrip`, both hands), its prefab held
+  through the content system while the scene is up. It is placed on the light as it sits on the laser: the laser's grab
+  point in its rail frame, moved with the bodies' centers, its height scaled with theirs. A mounted light can be grabbed
+  directly (`AllowDirectGrab`), as H3VR's interface can. The laser grab works as for the game's lasers.
+- **Switching**: `F45Light.Step` is H3VR's UpdateInteraction for the hand holding the mounted light's own grab point:
+  Secondary (B/Y) released before 0.6 s switches between Off and the saved setting with the click or the clack. Holding it
+  0.6 s does nothing but play the click, where H3VR opens its panel. Primary (A/X) detaches, by the game's own rule.
+- **The light**: URP's spot with H3VR's color, intensity, range, and angle. The inner angle is fitted to H3VR's cookie: the
+  cookie falls to half its center brightness at 0.911 of the cone's radius, so URP's falloff is made 0.5 there (inner
+  35.2 degrees for 40). No shadows.
+- **Vendo**: six ItemDefs (`extref://friendly45.retubed/Item/Light_<ItemID>`), type Attachment, H3VR's DisplayName, in
+  the folders of the game's Laser_Nstar. Spawned through `Items.SpawnItemAsync`/`SpawnItem` prefixes, as the Thing
+  Flinger. Icons as the Thing Flinger's 4.3 pictures (3:1 view, refit), kept as `vendo_light_<ItemID>.png`. Clear
+  Everything removes the lights no hand holds, directly or on a held gun. Registered only after the cache loaded.
+- **Saves (chosen)**: no SerializableObjectRoot, as the Thing Flinger. Vault saves skip a light. A gun saved with one
+  attached loads without it, with or without the mod.
+
+### Not 1:1, and why
+- H3VR's settings panel (`LaserLightUI`, the 0.6 s press) is not rebuilt, so only Off and On Low can be chosen. It is a
+  world-space panel of UnityEngine.UI objects in resources.assets, which keeps no type trees. Rebuilding it the Thing
+  Flinger's way means reading Text, Image, and Button from raw bytes.
+- The focus bezel (`Flashlight_Focus`) is not rebuilt. The beam stays at H3VR's start, the widest (40 degrees, the lower
+  intensity). In H3VR2 a hand on any grab point holds the whole item, or the whole gun, so a twist cannot turn the bezel
+  alone.
+- No cookie and no shadows (URP's settings in the game). The cone's edge is fitted to the cookie, as above.
+- Metal surfaces use the levels' rule (metal off, painted). The Scout's lens (Alloy, alpha-blended) is drawn opaque.
+- The hand pose is the game laser's. H3VR has no finger poses to copy.
+- A mounted light grabbed directly holds the gun there, as every grab of an attached part does in H3VR2. In H3VR the hand
+  holds only the interface.
+- The game's AI does not notice the light.
+- Not saved in vault scenes (chosen). A gun moved into the InVentO's or backpack's storage is saved and remade there, so
+  its light stays behind (unproven).
+- In the mod's day level, where the sun's shadow falls, the beam is darkened with the rest of the picture, since the shadow
+  pass multiplies the finished image. By night that pass is off.
+- The click sounds play at H3VR's volume. Audio.EffectsVolume, which is for the levels' breaking sounds, is not applied.
+
+### Cache and conversion
+Extractor 2.11.0, cache format 8, plugin MinExtractor 2.11.0: a 4.2 cache counts as made by an older version, so
+the first start of 4.3 converts again, once, while the game starts. The flashlights add about 3 s to the conversion
+(4 s with their log line on this PC) and 15.3 MB to the cache. `test_convert.py` checks that a 4.2 cache is converted
+again. A full first start outside the game (`test_convert.py` with `F45_FULL=1`, flashlights and wind mask included)
+took 92 s on the RTX 5090 desktop.
+Later in 4.3, extractor 2.11.1 and `MinExtractor` 2.11.1: the trees' mask at its real values, so a 2.11.0 cache is
+converted once more ("The cache's mask" under "Revision 4.3: tree wind").
+
+### The trees' wind mask, kept for later (the same re-conversion)
+The owner asked to keep the trees' per-vertex wind data now, so a later release can add branch and needle wind without
+converting again. H3VR's tree meshes carry vertex colors, and the NatureManufacture tree shaders read red as the wind
+mask (about 0 in the lowest fifth of a tree, 0.45 at mid-height, 0.95 at the top). Until 4.2 the cache kept vertex
+colors only for the ground.
+- Extractor: every mesh of a renderer with a material on a `NatureManufacture Shaders/` shader keeps its vertex colors,
+  all four channels as H3VR has them (the shaders may use the others for branch phase or flutter), in the ground's form
+  (RGBA8, mesh flag 32). Its mesh entry says `"wind": true`. Those materials keep their `_Wind*` values (`wind` in the
+  material record: `_WindPower`, `_WindPowerDirectionX`, `_WindPowerDirectionZ`, `_WindNoisePower`, `_WindNoiseSpeed`,
+  `_WindColorMultiply`, `_WindVertexColorMainR`, `_WindVertexColorMainRNoiseB`, as each shader has them). 652 meshes,
+  3,537,229 vertices, 14.1 MB more in meshes.bin (877.0 to 891.2 MB for the whole cache). The time it adds is within one
+  second, inside the run-to-run spread of the day and night stages.
+- Plugin: the colors are not put on the meshes. The game's Footlong Standard does read vertex color (the ground's
+  `_VertexColorStrength`, at 0 in every other material). Whether 0 leaves the color out entirely is not proven, so
+  `Assets.Mesh` skips the color channel of a mesh marked `wind`, and the trees are drawn as in 4.2.
+- Checks: `test\run_cache_test.py` (the firs' LOD0 meshes: red 0.00 at the lowest 5 % of their vertices and 1.00 at the
+  top 5 %, medians of 152 meshes) and two self-test checks in `-f45-autotest lights` (a Fir_03_Medium's mask from the
+  cache, and that no mesh of Spooky 45 Range has colors unless its material is vertex-tinted). The day self-test's
+  pictures cover that the trees look as before.
+
+### Self-test (`-f45-autotest lights`, developer build)
+In the Hub: the six lights converted, registered, listed by the Vendo's own folder provider in the Laser_Nstar folder.
+In the game's Indoor Range: nothing made before a spawn, the Vendo shows them, six icons, each spawned through
+`ItemSpawner.SpawnItem` (off, a game attachment on the 1913 rail, no SerializableObjectRoot), a tap on (the Light's
+type, intensity, angle, range, and color against H3VR's stored values, the click), a tap off (the clack), a long press
+that does not switch. Each light attached to the top handguard rail of a spawned M4A1 by `Attachment.TryAttach` (on the
+rail line within 1 mm, aligned within 0.5 degrees, part of the gun's compound body, the attach event, its grip allowed
+while mounted), switched while mounted, detached, still on. One held by the right hand (`ForceGrab`): its grab point and
+the laser's pose. Clear Everything removes them. In Spooky 45 Range: one spawned there, a beam on the ground (pictures
+`flashlight_off` and `flashlight_on`, the ground in the beam at least 4/255 brighter). Back in the Hub: nothing left.
+
+### Only a run can confirm
+The components built at run time behaving as the game's prefabs do (hover, snap, slide, detach, the compound body), the
+borrowed grip's fit and feel on each light, the button path while holding a mounted light, the beam's look against
+H3VR's, the glow materials, and the icons.
+
+### After the owner's headset test (same 4.3.0, no new conversion)
+The self-test passed 58 of 58. In the headset the owner found five things.
+- **The folder's name.** The owner wants the lasers' folder called "Lasers and Lights". The Vendo's folder provider asks
+  each folder for its name whenever it shows it (`ItemSpawnerFolderProvider.Directory.Name`: the folder's localized
+  name when its `_localizedName` has a term, else its plain `_name`). The tree, the breadcrumbs, and the page titles all
+  read that. So when the lights are registered, `VendoLights.RenameFolder` empties the term of the folder the game's
+  Laser_Nstar is listed in and sets `_name` to "Lasers and Lights", on the asset in memory only. Its RefId, parent, and
+  everything saves use are unchanged. It is put back if the lights are not registered after a content initialization.
+- **A white ball at the lens.** H3VR's lens glow is Unity's sphere with `Sparks` (Alloy/Particles/Additive, no texture,
+  `_TintColor` (1, 0.926, 0.618) doubled, additive, no rim or distance fade, keyword EFFECT_BUMP only), scaled to a
+  26 x 26 x 17 mm ellipsoid that stands about 7 mm out of the lens. It is full strength in H3VR too. There H3VR's bloom
+  and grading made it read as a glowing lens. Neither the game nor the mod's bundle has a shader for that, so the sphere
+  is left out. The volumetric cone stays (its texture's alpha is 0.17 to 0.37, additive).
+- **Switching.** The light now switches while any hand holds it, mounted or not, as the owner asks and as the game's own
+  lasers do. Before, a hold carried through a snap onto a rail was missed until the light was taken again. The hand is
+  found by its own grab: its grab point is the light's (the game re-grabs the gun's compound body with that same grab
+  point when the light attaches), or, without one, it holds the light's Interactable. Holding the gun by its own grip
+  does not switch the light, as for the game's lasers (`LaserAttachment` reads its own grab point only). H3VR itself
+  switches only a mounted light (`FVRFireArmAttachment.DetachFromMount` switches the interface off).
+- **The rail clicks.** The game plays the click in `Attachment.PlayIndexClickSound` (from `Attachment.Update`, when a
+  held attachment's hover moves to another rail slot) through its `AudioProfileAttachment`'s `IndexClick`. The lights had
+  no profile, so it was silent. The light kit makes a profile with only the game laser's IndexClick (read from
+  Laser_Nstar's `_audioAttachment`) and gives it to each light's Attachment after its Start. Its Attach and Detach events
+  are empty (Audio.PlaySound skips an empty event), so H3VR's attach and detach sounds stay the only ones.
+- **The icons.** The game's laser pictures (Laser_Nstar, OZLaser, Bask, CTracer, NstarSlim sprites, 1024 x 512, read
+  from their bundles) are straight side views, upright, the emitter end to the left, lit from above and the front left,
+  on the gray ground with the shadow below right. The item fills about 83 % of the height, or the width when long. Ours
+  were a three-quarter view from above. They are now drawn as the game's (camera on the item's -X side looking along +X,
+  no pitch), with the same refit. The materials looked dark: the lights' metal parts were drawn 6 km under the level with
+  `ReflectionProbeUsage.Off`, and metal without a reflection is nearly black. The icon now has its own small reflection
+  probe (a gray studio cubemap, brighter above, with a soft highlight from the key light's side). The levels' "metal off"
+  rule is also no longer applied to the lights (the Scout's two metal maps): a held light is metal like the game's guns.
+  The pictures have a new file name, `vendo_light_<ItemID>_side.png`, and the first build's files are deleted.
+- The hand poses are left for the pose tool. Each light has one ordinary `GrabPoint` named "F45 grip" with the game
+  laser's `HandPoseAsset` in `mainPose`, which a pose file can replace.
+
+Self-test additions: the folder's shown name and reference id, no lens sphere and a transparent cone, no pure-white
+pixels around a switched-on light's head (a close picture in Spooky 45 Range), switching held in the hand, through a
+snap onto a rail with the same hold, and after detaching into the hand, the index click while the held light slides
+8 cm along a rail (a counter on `PlayIndexClickSound`, and the profile's events), and the icons' view and framing. The
+game's laser pictures are written beside ours as `F45_game_icon_<item>.png`.
+
+### A light built for another plugin (same 4.3.0)
+The owner could not open a flashlight in the pose tool to fix its pose. The tool opens an item by loading its ItemDef's
+prefab, and the lights' ItemDefs have an empty prefab reference (`VendoLights.MakeDef`): the Vendo's spawn is answered by
+building them. `PoseFiles` now also has `Builds(string)`, `Build(string)`, and `Release(GameObject)`, by the item's
+reference id. `Build` makes the light with `F45LightKit.Build` (live false, as an icon's model) once the scene's kit has
+its parts and the borrowed pose (`F45LightKit.Ensure(false)`: the files are read off the main thread, as for a spawn,
+and it returns null until then), at (0, -6000, 0). It then deactivates it before its Start runs (so no attachment hooks, no rail
+sounds, not in `F45Lights.Live`, and the game's Throwable never registers for updates), switches the LightParts off,
+makes the body kinematic without gravity or collisions, turns its colliders off, and moves it to the origin (inactive,
+it is never drawn, and at 6 km a float step is 0.5 mm, too coarse for the tool's view). It lives in the kit's scene, so it
+goes with the level, and `Release` destroys it. Its `F45 grip` joins the `<ItemID>_Grip` group through
+`PoseFiles.Use`, so `FileFor` names `<ItemID>_Grip.json` and the pose shown is the file's, or the borrowed laser pose.
+The Thing Flinger has no grab points, and the props' grips exist only on the levels' and the kit's own objects, which
+`Subjects()` already lists, so nothing else is offered. Only a run can show the light opened in the tool in the Hub and
+a saved file reaching the lights.
+
+### The owner's poses built in (same 4.3.0)
+The owner posed the pots and two lights with pose files and wants them as the defaults. The six files are in `poses\`
+(`ClayPot{Small,Large}_Body`, `ClayPot{Small,Large}_Rim`, `TacticalFlashlight_Grip`, `KlashLight_Grip`), copied from the
+owner's config folder with only the `notes` line dropped (every number as written). The owner's older
+`ClayPotLarge_RimGrip.json` was never read by the mod and is not taken. `tools\build.py` checks every `poses\*.json` as
+the plugin reads it and embeds it as the resource `poses/<name>.json`, both builds, so a new default is one more file
+and a build. `PoseFiles.LoadBuiltIn` (from `Plugin.Activate`) reads them once and logs one line. For each name: a good
+config file, else the built-in pose, else the computed (body) or borrowed pose. A built-in pose takes the file's path
+exactly: `HandPoseFile.TryParse` with the group's mirror axis (the rims' files have the left hand only, the right made
+across the local z plane, axis 2, as the owner's log showed), then `CopyInto` the same asset a file goes into (the body's
+`Result.Asset`, a group's `Own`). The body grips' placement comes from `Result.Computed`, a separate copy made before
+`Register`, in `PotBodyGrip.Fit` and `Reposition`, so it is the same with the built-in pose as it was with the owner's
+file. `-f45-dump-poses` now writes each name's pose without a file (built in, else computed or borrowed) to
+`poses\builtin`. Self-test: "the clay pots hold with their built-in hand poses" (grips stage) and "the Tactical
+Flashlight and the KlashLight hold with their built-in hand poses, the other four with the game laser's" (lights run).
+The held-light check now expects the light's own pose. Not proven until a run: the log line, the poses in the hand, and
+whether the grip-choice check (hand at the side takes the body, at the rim the rim) still passes with the owner's body
+and rim poses, since it places the hand from the pose in use.
+
+## Revision 4.3: tree wind (tried and taken out)
+
+The trees stand still, as in 4.2. Two ways to give them H3VR's wind were built in 4.3 and removed again before release.
+This is the record; the code is gone (it can be rebuilt from here and from the research files).
+
+### What H3VR does (read from the player's install)
+- The firs and poplars use NatureManufacture shaders (`Tree Bark Metalic`, `Tree_Leaves_Specular`, `Cross Model
+  Shader`; sharedassets11 paths 308, 309, 310). Every pass moves the vertices, the shadow caster too. No WindZone.
+- Sideways, with x, z the vertex's world position, t = `_Time.y`, R its vertex color red (the wind mask):
+      s1 = sin(0.1 x + 0.7 t), s2 = sin(0.1 z + 0.7 t), k = max(0.1 s1, 0), s1 += k (1 - 2 s1), s2 += k (1 - 2 s2)
+      p = sin(0.6 x (1 + 0.0004 t)), q = sin(0.8 z (1 + 0.0004 t))
+      A = rotate((p - 1, q - 0.9), by p) + (1, 0.9), B = rotate((p - 0.1, q - 0.3), by sin t) + (0.1, 0.3)
+      n = clamp(B + clamp(s1, 0.3, 1) (A - B), 0.3, 0.7)
+      offset = R x _WindPower x (n.x + s1 + 0.3 + 0.8 DirX, 0, n.y + s2 + 0.8 DirZ)
+- The needles also rise by B x _WindNoisePower x (1 - 0.5 sin(_WindNoiseSpeed t)) x (n.x + 0.0001 y) x (1 - 0.17 D),
+  D = (sin(0.5 x + 0.9 t) - 0.5) cos s1 + (sin(0.5 z + 0.9 t) - 0.5) sin s1 + 0.5 (B: vertex color blue; noise power
+  0.1, speed 2, dead needles 1; constant buffer offsets 188 to 204 of the needles' caster).
+- Sizes over the day level's 652 tree renderers, first 10 minutes: the bend 24 cm RMS, up to 1.06 m (a fir's top leans
+  0.1 to 0.6 m, R rising from 0 at the foot to about 0.95 at the top); the crown's parts moving apart (patches of the
+  clamped n with fronts 0.3 to 1 m wide); the needles' bob 1.74 cm RMS, up to 13.6 cm, a period of 3.1 s.
+
+### What was tried
+1. A rigid tilt of each tree about its foot, moving the top by H3VR's offset. 7.2 cm RMS from H3VR, up to 1.05 m. The
+   owner in the headset: "pretty ugly. Not having the curves that H3VR has makes the sway look really weird."
+2. GPU skinning, no new shader: every tree renderer a SkinnedMeshRenderer, a fixed root bone and wind bones on a 2 m
+   grid (10,404 bones), each vertex weighted by its mask over the three bones of its grid triangle, the bones moved in
+   jobs by H3VR's formula at their own x and z; the needles' bob a blend shape per needle mesh (B x noise power, weight
+   from the renderer's bones). Against H3VR: the bend 1.4 cm RMS (11.7 cm at most, where a patch front passes between
+   bones), the needles' bend and bob together 1.71 cm RMS (10.6 cm). The self-test's baked firs matched within 0.07 cm
+   at the top, mid-height, and low vertices. Then sway on Shadow Quality Ultra only, at the owner's wish.
+
+### Why it was taken out
+The owner in the headset: "the level is incredibly laggy now, even on turbo potato." The level had been loaded on Ultra,
+so its trees were skinned; turning the setting down in the level only stopped the bones. The self-test's frame-time
+checks (desktop window, RTX 5090) show the cost was there at rest and at every Shadow Quality: day, frame-time stage,
+1.0 ms (4.1, 4.2) against 1.8 to 2.0 ms with skinned trees; per setting Turbo Potato 0.80 against 1.45 ms, Medium 0.95
+against 1.89, High 1.05 against 2.03, Ultra 1.25 against 2.41; night 0.7 against 1.1 ms (1.38 per setting). So Unity
+processes the 652 skinned renderers every frame whether their bones move or not, and the live wind adds the bone jobs,
+10,404 transform writes, about 520 blend weights, and the blend passes. It also took about 325 MB of graphics memory.
+Not worth it: removed with every hook (`src\TreeWind.cs`, `src\AutotestWind.cs`, the `Graphics.TreeWind` setting,
+which BepInEx's orphan clean-up drops from the config file with its log line, the bench's wind rows).
+
+### What remains
+- The cache keeps every tree mesh's four color channels and each tree material's `_Wind*` values (format 8). Harmless:
+  the plugin never puts the colors on a mesh (`Assets.Mesh` skips them for meshes marked `wind`).
+- The self-test checks (lights run) that the level's own meshes have no color channel off the ground, and that no tree
+  renderer is a SkinnedMeshRenderer.
+
+### The cache's mask (extractor 2.11.1)
+Extractor 2.11.0 stored every nonzero tree color as 255. UnityPy gives an uncompressed mesh's 8-bit colors as 0 to 255,
+and the packer multiplied by 255 again and clamped. The checks passed because they looked only at the lowest and the
+top 5 % of the vertices. 2.11.1 divides
+by 255 when a mesh's colors are above 1. The plugin's `MinExtractor` is 2.11.1, so a 2.11.0 cache (made only by
+unreleased builds) is converted again once. The cache format stays 8. The cache test and the lights self-test now also
+check the middle fifth (0.15 to 0.85; 0.49 measured) and the number of distinct red values (at least 16; 251 measured, 2
+before). `test_convert.py` checks that a 2.11.0 cache is made again. A full conversion with 2.11.1 took 102 s.
+
+### Default Shadow Quality: Medium
+`F45Graphics.DefaultShadow` is Medium, at the owner's wish (H3VR's default was High, and the config description still
+says so). Only the default changes: BepInEx keeps a value saved in the config file, and the orphan clean-up only drops
+entries no setting binds (`ShadowQuality` is bound before it runs). A config that BepInEx already wrote with High keeps
+High, whether or not the player chose it. The settings check expects the default Medium. The self-test runs on the
+player's own levels, as before; the checks that need a level set it.

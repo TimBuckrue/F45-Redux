@@ -11,6 +11,15 @@ from . import textures as T
 SUPPORTED = {T.DXT1, T.DXT5, T.BC6H, T.BC7, T.RGB24, T.RGBA32}
 
 
+def is_runtime_file(rel):
+    """4.3: a file the plugin writes into the cache folder while the game runs, not converted data: the Vendo's icons
+    (vendo_*.png at the top) and anything in runtime/. Not in the manifest, never checked (src/CacheStore.cs,
+    IsRunTimeFile, says the same)."""
+    r = rel.replace("\\", "/")
+    low = r.lower()
+    return low.startswith("runtime/") or ("/" not in r and low.startswith("vendo_") and low.endswith(".png"))
+
+
 def sha256(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -35,6 +44,8 @@ def verify(cache, deep=True, log=print):
         return problems
     man = json.load(open(mpath, encoding="utf-8"))
     for name, meta in man.get("files", {}).items():
+        if is_runtime_file(name):
+            continue
         p = os.path.join(cache, name)
         if not os.path.isfile(p):
             bad(f"{name}: missing")
@@ -167,6 +178,11 @@ def verify(cache, deep=True, log=print):
                 bad("thrower sound without clips")
         if len(fl["beeps"]) < 2:
             bad("thrower: fewer than two beeps")
+    # 2.11 (cache format 8): the flashlights under lights/
+    from . import lights as LT
+    nlights = LT.verify(cache, bad)
+    if scene.get("lights") and nlights != scene["lights"].get("count"):
+        bad(f"lights/lights.json holds {nlights} flashlights, scene.json says {scene['lights'].get('count')}")
     for v in ("day", "night"):
         lv = scene["levels"].get(v)
         if not lv:

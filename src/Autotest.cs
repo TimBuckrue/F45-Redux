@@ -5,6 +5,9 @@
 //   -f45-autotest-return            then leave through the pause menu's "Return To Hub", check that the Hub is clean, and quit
 //   -f45-autotest flinger           4.2: the Thing Flinger in the Vendo, spawned in the game's own Indoor Range, then the
 //                                   Hub again, and quit (AutotestVendo.cs)
+//   -f45-autotest lights            4.3: H3VR's flashlights in the Vendo, spawned, switched, attached to a gun, and held
+//                                   in the game's own Indoor Range, one in Spooky 45 Range, then the Hub, and quit
+//                                   (AutotestLights.cs)
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -42,7 +45,7 @@ namespace F45Redux
             var a = Environment.GetCommandLineArgs();
             if (Array.IndexOf(a, "-f45-autotest") < 0) return;
             _variant = (Arg("-f45-autotest") ?? "day").ToLowerInvariant();
-            if (_variant != "day" && _variant != "night" && _variant != "indoor" && _variant != "flinger") _variant = "day";
+            if (_variant != "day" && _variant != "night" && _variant != "indoor" && _variant != "flinger" && _variant != "lights") _variant = "day";
             _out = Arg("-f45-autotest-out") ?? Path.Combine(Paths.BepInExRootPath, "f45_autotest");
             _return = Array.IndexOf(a, "-f45-autotest-return") >= 0;
             ReadBenchArgs();
@@ -82,6 +85,15 @@ namespace F45Redux
         {
             beat++;
             if (tripped || finished) return;
+            // 4.3: the game pauses itself when its window loses focus (someone else using the PC), and the grab checks then
+            // wait until the watchdog trips (a night run stood 7 minutes). Unpaused at once, logged, except while leaving
+            // through the pause menu, which pauses on purpose
+            if (Pause.IsPaused && !Application.isFocused && stage != "returning to the Hub")
+            {
+                Pause.ForceUnpauseGame();
+                focusPauses++;
+                Log($"the window lost focus and the game paused itself during stage '{stage}': unpaused ({focusPauses} so far)");
+            }
             if (Time.realtimeSinceStartup - stageStart > stageLimit)
             {
                 tripped = true;
@@ -119,6 +131,18 @@ namespace F45Redux
         }
 
         void Start() { stageStart = Time.realtimeSinceStartup; StartThreadWatchdog(); StartCoroutine(Run()); }
+
+        int focusPauses;
+
+        /// <summary>4.3: the game closed before the run's end (a day run quit during the grab stage and left no summary):
+        /// one failed check and the summary line, so such a run never reads as clean</summary>
+        void OnApplicationQuit()
+        {
+            if (finished) return;
+            finished = true;
+            Check("the self-test ran to its end", false, $"the game quit during stage '{stage}' (window focused {Application.isFocused}, paused {Pause.IsPaused}, {focusPauses} focus pause(s) undone)");
+            Summary();
+        }
 
         static SceneSettings Settings() => FindAnyObjectByType<SceneSettings>();
 
@@ -165,6 +189,14 @@ namespace F45Redux
             var panels = Resources.FindObjectsOfTypeAll<SandboxPanel>().Where(p => p != null && p.gameObject.scene.IsValid()).ToList();
             Check("the Hub's sandbox panel lists both", panels.Count == 0 || Registration.Defs.Values.All(GridSeen.Contains),
                   panels.Count == 0 ? "no sandbox panel in this Hub (filter check above stands in)" : $"{GridSeen.Count(d => Registration.Defs.ContainsValue(d))} of 2 grid items made");
+            // 4.3: after a first start that converted the levels, the placeholder tile is gone from every panel
+            if (BuildingTile.Shown > 0)
+            {
+                int tilesLeft = panels.Sum(p => p.GetComponentsInChildren<Transform>(true).Count(t => t != null && t.name == BuildingTile.TileName && t.gameObject.activeSelf));
+                Check("the sandbox panel's placeholder tile was shown while converting and the levels replaced it", tilesLeft == 0 && BuildingTile.Removed > 0 && Registration.Defs.Values.All(GridSeen.Contains),
+                      $"shown {BuildingTile.Shown}, removed {BuildingTile.Removed}, still in a panel {tilesLeft}; both levels in the grid {Registration.Defs.Values.All(GridSeen.Contains)}");
+            }
+            else Log("placeholder tile: not shown in this run (the levels were converted already, or no sandbox panel was up while converting)");
             // ---- the Hub's lighting, to compare after coming back
             var hub = Snap();
 
@@ -178,6 +210,12 @@ namespace F45Redux
             if (_variant == "flinger")
             {
                 yield return StartCoroutine(VendoFlingerRun(all));
+                yield break;
+            }
+            // ---- 4.3: H3VR's flashlights from the Vendo, the Indoor Range and Spooky 45 Range (AutotestLights.cs)
+            if (_variant == "lights")
+            {
+                yield return StartCoroutine(LightsRun(all));
                 yield break;
             }
 

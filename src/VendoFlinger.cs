@@ -1,7 +1,8 @@
 // F45-Redux 4.2: the Thing Flinger (H3VR's clay thrower, FistVR.ThingFlinger, the same object as the thrower in
 // this mod's levels) as an entry of the Vendo in every sandbox level.
 //
-//   Listing   An ItemDef with an ItemSpawnerDef property ("Thing Flinger", Misc, folder Props > Target) is added to the
+//   Listing   An ItemDef with an ItemSpawnerDef property ("Thing Flinger", Misc, folder Tools and Toys > Friendly 45 since
+//             4.3, Props > Target in 4.2) is added to the
 //             content system's tables, as Registration adds the levels' SceneDefs, and the game's ItemDb is rebuilt so
 //             the Vendo's folder provider lists it (ItemSpawnerFolderProvider.Initialize reads ItemDb). It has no prefab
 //             and no sprite of its own in the content system: the patches below spawn it and show its icon.
@@ -16,8 +17,9 @@
 //   Removing  The wrist menu's Clear Everything (Items.ClearUnequippedItems) removes the Thing Flingers no hand holds,
 //             as it removes the game's items. The RecyclR and vault scene saves do not take it: it is not one of the
 //             game's items (no SerializableObjectRoot), so a vault scene saved with one loads without it, mod or not.
-//   Icon      Drawn once from the thrower itself in the Vendo's style (a 2:1 picture of the item on a gray ground with
-//             a soft shadow) and kept as vendo_thing_flinger.png in the cache folder.
+//   Icon      Drawn once from the thrower itself in the Vendo's style (a 1024 x 512 picture of the item on a gray ground
+//             with a soft shadow, drawn for the Vendo's 3:1 display as the game's own) and kept as
+//             vendo_thing_flinger_3x1.png in the cache folder.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -43,12 +45,26 @@ namespace F45Redux
     internal static class VendoFlinger
     {
         internal const string ItemRef = "extref://" + Registration.Module + "/Item/ThingFlinger";
-        internal const string FolderRef = "extref://footlong.base/ItemSpawnerFolder/Props/Target";
+        // 4.3: its own folder "Friendly 45" in the Vendo's Tools and Toys (ToolsAndToys, the folder of Tippy Toy, Gadgets,
+        // and Measurement). The game's folders are ItemSpawnerFolder assets with a parent reference and a plain name (no
+        // localization term: the Vendo then shows _name as it is), so one more is made at runtime like the ItemDef.
+        // Without Tools and Toys it goes where 4.2 put it, Props > Target (or Props).
+        internal const string FolderRef = "extref://" + Registration.Module + "/ItemSpawnerFolder/Friendly45";
+        internal const string FolderName = "Friendly 45";
+        internal const string ToolsRef = "extref://footlong.base/ItemSpawnerFolder/ToolsAndToys";
+        internal const string OldFolderRef = "extref://footlong.base/ItemSpawnerFolder/Props/Target";
         internal const string FallbackFolderRef = "extref://footlong.base/ItemSpawnerFolder/Props";
         internal const string ItemName = "Thing Flinger";
         internal const string FlingerId = "ThingFlinger", ClayId = "ClayPigeonSmall";
-        internal const string IconFile = "vendo_thing_flinger.png";
+        // 4.3: the picture is drawn for the Vendo's 3:1 display (see MakeIcon). A new name, so the 4.2 picture (drawn true
+        // to 2:1, shown stretched) is never used again; the old file is deleted when found
+        internal const string IconFile = "vendo_thing_flinger_3x1.png", OldIconFile = "vendo_thing_flinger.png";
         internal const int IconW = 1024, IconH = 512;
+        // the game's item pictures are 1024 x 512 sprites with the item drawn 1.5 times narrower than it is: the item page
+        // shows them at 3:1 (HeaderImageContainer, AspectRatioFitter 3), the list at 114 x 42.75 (2.67:1), both stretched
+        // (Image.preserveAspect off). Read from the 5 kg tungsten cube's sprite: its square face is 280 x 425 px.
+        internal const float IconShownAspect = 3f;
+        internal static ItemSpawnerFolder Folder;
 
         internal static ItemDef Def;
         internal static ItemSpawnerDef SpawnerDef;
@@ -111,14 +127,24 @@ namespace F45Redux
                 if (!byType.TryGetValue(typeof(ItemDef), out var list)) { list = new List<ReferencableAsset>(); byType.Add(typeof(ItemDef), list); }
                 if (!list.Contains(Def)) list.Add(Def);
                 byExt[ItemRef] = Def;
-                // the folder (Props > Target) is resolved again after each initialization
-                var folder = ExternalReference<ItemSpawnerFolder>.Create(FolderRef).GetAsset() != null ? FolderRef : FallbackFolderRef;
+                // the folder (Tools and Toys > Friendly 45, else 4.2's Props > Target) is resolved again after each initialization
+                string folder;
+                var tools = ExternalReference<ItemSpawnerFolder>.Create(ToolsRef).GetAsset();
+                if (tools != null)
+                {
+                    if (Folder == null) Folder = MakeFolder();
+                    if (!byType.TryGetValue(typeof(ItemSpawnerFolder), out var flist)) { flist = new List<ReferencableAsset>(); byType.Add(typeof(ItemSpawnerFolder), flist); }
+                    if (!flist.Contains(Folder)) flist.Add(Folder);
+                    byExt[FolderRef] = Folder;
+                    folder = FolderRef;
+                }
+                else folder = ExternalReference<ItemSpawnerFolder>.Create(OldFolderRef).GetAsset() != null ? OldFolderRef : FallbackFolderRef;
                 FolderUsed = folder;
                 SetField(SpawnerDef, "_folders", new[] { ExternalReference<ItemSpawnerFolder>.Create(folder) });
                 // ItemDb (what the Vendo lists) is built from the content system when it finishes initializing; it is
-                // built again when this handler ran after it
+                // built again when this handler ran after it (the item or the folder missing from it)
                 bool rebuilt = false;
-                if (!ItemDb.GetAllItems().Contains(Def))
+                if (!ItemDb.GetAllItems().Contains(Def) || (tools != null && !ItemDb.GetItemSpawnerFolderChildFolders(tools).Contains(Folder)))
                 {
                     var regen = typeof(ItemDb).GetMethod("RegenerateDb", Any);
                     if (regen == null) throw new MissingMethodException("ItemDb.RegenerateDb");
@@ -127,13 +153,26 @@ namespace F45Redux
                 }
                 if (Icon == null) LoadIcon();
                 Registrations++;
-                Plugin.Log.LogInfo($"[F45] the Thing Flinger is in the Vendo ({folder.Substring(folder.LastIndexOf("ItemSpawnerFolder/", StringComparison.Ordinal) + 18)}){(rebuilt ? "; the item list was rebuilt" : "")}; icon: {IconState}");
+                Plugin.Log.LogInfo($"[F45] the Thing Flinger is in the Vendo ({(tools != null ? "Tools and Toys > " + FolderName : folder.Substring(folder.LastIndexOf("ItemSpawnerFolder/", StringComparison.Ordinal) + 18))}){(rebuilt ? "; the item list was rebuilt" : "")}; icon: {IconState}");
             }
             catch (Exception e)
             {
                 LastError = e.Message;
                 Plugin.Log.LogError("[F45] adding the Thing Flinger to the Vendo failed: " + e);
             }
+        }
+
+        /// <summary>4.3: the folder "Friendly 45" under Tools and Toys. Its localized name stays empty (no term), so the
+        /// Vendo shows the plain name (ItemSpawnerFolderProvider.Directory.Name). It has no icon: the game's folders have none.</summary>
+        static ItemSpawnerFolder MakeFolder()
+        {
+            var f = ScriptableObject.CreateInstance<ItemSpawnerFolder>();
+            f.name = "Friendly45";
+            f.hideFlags = HideFlags.DontUnloadUnusedAsset;
+            f.RefId = ExternalReference.Create(FolderRef);
+            SetField(f, "_parent", ExternalReference<ItemSpawnerFolder>.Create(ToolsRef));
+            SetField(f, "_name", FolderName);
+            return f;
         }
 
         static ItemDef MakeDef(SceneData data, PropInfo prop)
@@ -156,7 +195,7 @@ namespace F45Redux
             SetField(sp, "_spriteRef", EmptyRef<InternalReference<Sprite>>());
             SetField(sp, "_relatedItems", new ExternalReference<ItemDef>[0]);
             SetField(sp, "_isHidden", false);
-            SetField(sp, "_description", "H3VR's clay thrower, loaded with clay pigeons. Press START or START NOW on its panel. To throw something else, put it on the tray and press SCAN OBJECT.");
+            SetField(sp, "_description", "H3VR's clay thrower. Added by F45-Redux.");
             SpawnerDef = sp;
             return def;
         }
@@ -381,6 +420,8 @@ namespace F45Redux
         {
             try
             {
+                // 4.3: 4.2's picture (true to 2:1, shown stretched to 3:1 by the Vendo) is not used again
+                try { var old = Path.Combine(Plugin.CacheDir, OldIconFile); if (File.Exists(old)) File.Delete(old); } catch (Exception) { }
                 if (!File.Exists(IconPath)) { IconState = "not made yet (it is drawn the first time the Vendo shows it)"; return; }
                 var tex = new Texture2D(2, 2, TextureFormat.RGBA32, true) { name = "F45 Thing Flinger icon" };
                 if (!ImageConversion.LoadImage(tex, File.ReadAllBytes(IconPath), true) || tex.width != IconW || tex.height != IconH)
@@ -409,8 +450,29 @@ namespace F45Redux
         }
 
         internal const float IconYaw = 145f, IconPitch = 12f;
+        internal const float IconFill = 0.83f, IconFillWidth = 0.92f;
+        internal static string IconFraming = "";
 
-        /// <summary>the thrower drawn as the Vendo draws its items: an orthographic view on a 2:1 picture, lit the same
+        /// <summary>the drawn item's outline in a rendered picture (the same alpha rule as Compose), in pixels</summary>
+        internal static bool Outline(Color32[] src, out RectInt box)
+        {
+            int n = IconW * IconH, partial = 0;
+            for (int i = 0; i < n; i++) if (src[i].a < 250) partial++;
+            bool keyed = partial < n / 100;
+            int x0 = IconW, y0 = IconH, x1 = -1, y1 = -1;
+            for (int y = 0; y < IconH; y++)
+                for (int x = 0; x < IconW; x++)
+                {
+                    var c = src[y * IconW + x];
+                    bool on = keyed ? (c.r | c.g | c.b) > 2 : c.a > 127;
+                    if (!on) continue;
+                    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+                }
+            box = x1 >= x0 ? new RectInt(x0, y0, x1 - x0 + 1, y1 - y0 + 1) : new RectInt();
+            return x1 >= x0;
+        }
+
+        /// <summary>the thrower drawn as the Vendo draws its items: an orthographic 3:1 view on a 1024 x 512 picture, lit the same
         /// way in every level (its own light probe values, no reflection probe), then laid on a gray, slightly grainy
         /// ground with a soft shadow below and to the right, as the game's own item pictures have them</summary>
         internal static IEnumerator MakeIcon()
@@ -477,7 +539,10 @@ namespace F45Redux
                 rt.Create();
                 cam.stereoTargetEye = StereoTargetEyeMask.None;
                 cam.orthographic = true;
-                cam.aspect = (float)IconW / IconH;
+                // 4.3: a 3:1 view squeezed into the 1024 x 512 picture, as the game's own pictures are drawn: the Vendo
+                // shows them at 3:1 on the item page (and 2.67:1 in the list), so the item looks true there. 4.2 drew a
+                // true 2:1 view, which the Vendo then stretched 1.5 times wide ("squished")
+                cam.aspect = IconShownAspect;
                 cam.orthographicSize = Mathf.Max(hy, hx / cam.aspect) * 1.12f;
                 cam.nearClipPlane = 0.1f; cam.farClipPlane = 30f;
                 cam.clearFlags = CameraClearFlags.SolidColor;
@@ -485,6 +550,7 @@ namespace F45Redux
                 cam.cullingMask = 1 << layer;
                 cam.allowHDR = false; cam.allowMSAA = true;
                 cam.targetTexture = rt;
+                cam.aspect = IconShownAspect;      // again after the target: kept as set, not the texture's 2:1
                 var data = camGo.AddComponent<UniversalAdditionalCameraData>();
                 data.renderPostProcessing = false;
                 data.renderShadows = false;
@@ -500,8 +566,33 @@ namespace F45Redux
             }
             yield return new WaitForEndOfFrame();
             yield return new WaitForEndOfFrame();
-            Texture2D shot = null;
+            // 4.3: framed as the game's items: the drawn outline centered, 83 % of the picture's height (the 5 kg cube's
+            // sprite: 425 of 512 px), and at most 92 % of its width. The fit above is from the bounding box's corners,
+            // which stand well outside the thrower's outline seen at this angle
             var prev = RenderTexture.active;
+            Texture2D probe = null;
+            try
+            {
+                RenderTexture.active = rt;
+                probe = new Texture2D(IconW, IconH, TextureFormat.RGBA32, false);
+                probe.ReadPixels(new Rect(0, 0, IconW, IconH), 0, 0, false);
+                probe.Apply(false);
+                RenderTexture.active = prev;
+                if (Outline(probe.GetPixels32(), out var box))
+                {
+                    float size = cam.orthographicSize, uy = 2f * size / IconH, ux = 2f * size * cam.aspect / IconW;
+                    float cx = (box.xMin + box.xMax) * 0.5f - IconW * 0.5f, cy = (box.yMin + box.yMax) * 0.5f - IconH * 0.5f;
+                    camGo.transform.position += camGo.transform.right * (cx * ux) + camGo.transform.up * (cy * uy);
+                    cam.orthographicSize = Mathf.Max(box.height * uy / (2f * IconFill), box.width * ux / (2f * cam.aspect * IconFillWidth));
+                    IconFraming = $"outline {box.width} x {box.height} px at first, refit to {IconFill:P0} of the height";
+                }
+                else IconFraming = "no outline found: the first fit kept";
+            }
+            catch (Exception e) { IconFraming = "refit skipped (" + e.Message + ")"; }
+            finally { RenderTexture.active = prev; if (probe != null) UnityEngine.Object.Destroy(probe); }
+            yield return new WaitForEndOfFrame();
+            yield return new WaitForEndOfFrame();
+            Texture2D shot = null;
             try
             {
                 RenderTexture.active = rt;
@@ -513,6 +604,7 @@ namespace F45Redux
                 var tex = new Texture2D(IconW, IconH, TextureFormat.RGBA32, true) { name = "F45 Thing Flinger icon" };
                 tex.SetPixels32(px);
                 tex.Apply(true, false);
+                how += "; " + IconFraming;
                 try { File.WriteAllBytes(IconPath, tex.EncodeToPNG()); IconState = "drawn and kept as " + IconFile + " (" + how + ")"; }
                 catch (Exception e) { IconState = "drawn, not kept (" + e.Message + "; " + how + ")"; }
                 tex.Apply(true, true);
@@ -560,7 +652,8 @@ namespace F45Redux
                 for (int i = 0; i < n; i++) a[i] = (src[i].r | src[i].g | src[i].b) > 2 ? 1f : 0f;
             how = keyed ? "outline from the color" : "outline from the alpha";
             // the shadow: the outline moved down and to the right, blurred three times (close to a Gaussian)
-            const int dx = 14, dy = -14, rad = 9;
+            // (4.3: across, offset and blur are 1.5 times smaller, since the Vendo shows the picture 1.5 times wider)
+            const int dx = 9, dy = -14, rad = 9, radX = 6;
             var sh = new float[n];
             for (int y = 0; y < IconH; y++)
                 for (int x = 0; x < IconW; x++)
@@ -569,7 +662,7 @@ namespace F45Redux
                     sh[y * IconW + x] = sx >= 0 && sy >= 0 && sx < IconW && sy < IconH ? a[sy * IconW + sx] : 0f;
                 }
             var tmp = new float[n];
-            for (int pass = 0; pass < 3; pass++) { BoxBlur(sh, tmp, IconW, IconH, rad, true); BoxBlur(tmp, sh, IconW, IconH, rad, false); }
+            for (int pass = 0; pass < 3; pass++) { BoxBlur(sh, tmp, IconW, IconH, radX, true); BoxBlur(tmp, sh, IconW, IconH, rad, false); }
             var outp = new Color32[n];
             uint seed = 2166136261;
             for (int y = 0; y < IconH; y++)
@@ -577,7 +670,8 @@ namespace F45Redux
                 {
                     int i = y * IconW + x;
                     // grain: coarse (4 px cells) and fine, a few levels either way, as the game's concrete-gray ground
-                    float g = (Hash((uint)(x >> 2), (uint)(y >> 2), seed) - 0.5f) * 6f + (Hash((uint)x, (uint)y, seed ^ 0x9E3779B9u) - 0.5f) * 3f;
+                    // (4.3: the cells 1.5 times narrower across, square as shown)
+                    float g = (Hash((uint)((x * 3 / 2) >> 2), (uint)(y >> 2), seed) - 0.5f) * 6f + (Hash((uint)(x * 3 / 2), (uint)y, seed ^ 0x9E3779B9u) - 0.5f) * 3f;
                     float dark = 1f - 0.38f * Mathf.Clamp01(sh[i]);
                     float br = (134f + g) * dark, bg = (134f + g) * dark, bb = (132f + g) * dark;
                     float ai = keyed ? a[i] : 1f;

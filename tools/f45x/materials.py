@@ -230,6 +230,10 @@ def classify(level, mat_obj, reg, bake_hook=None):
         e["fallback"] = True
         e["notes"] = "unmapped shader %s" % shader
         e["color"] = _rgba(col.get("_Color"), (0.6, 0.6, 0.6, 1))
+    if shader.startswith("NatureManufacture Shaders/"):
+        # 2.11: the shader's wind values, as H3VR's material has them (for a later version; not used by 4.3)
+        e["wind"] = {k: (round(v, 6) if isinstance(v, (int, float)) else [round(v[c], 6) for c in "rgba"])
+                     for k, v in list(fl.items()) + list(col.items()) if k.startswith("_Wind")}
     if cutout:
         e["cutoff"] = round(e["cutoff"] if e["cutoff"] != 0.5 else fl.get("_Cutoff", 0.5), 4)
         e["template"] = "CUT_PBR_N" if e["normal"] >= 0 else "CUT_ROUGH"

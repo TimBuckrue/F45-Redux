@@ -32,7 +32,8 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
     shutil.copy2(nj, out_dir)
     out = os.path.join(out_dir, "CacheTest.dll")
-    srcs = [os.path.join(HERE, "CacheTest.cs"), os.path.join(HERE, "..", "src", "CacheModel.cs"), os.path.join(HERE, "..", "src", "CacheFormat.cs")]
+    srcs = [os.path.join(HERE, "CacheTest.cs"), os.path.join(HERE, "..", "src", "CacheModel.cs"), os.path.join(HERE, "..", "src", "CacheFormat.cs"),
+            os.path.join(HERE, "..", "src", "CacheStore.cs")]
     rsp = os.path.join(out_dir, "CacheTest.rsp")
     with open(rsp, "w", encoding="utf-8") as f:
         f.write("\n".join(["-nologo", "-noconfig", "-nostdlib+", "-target:exe", "-langversion:latest", "-nullable:disable",

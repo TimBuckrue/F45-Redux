@@ -41,14 +41,14 @@ static class ConvertTest
                 var from = CacheStore.Migrate(cache, oldPlaces, m => Log("Warning", m));
                 if (from != null) Log("Info", $"Moved the converted levels from {from} to {cache}, where updates of the mod keep them.");
             }
-            why = CacheStore.Check(cache, 7, "2.9.0", out _);
+            why = CacheStore.Check(cache, 8, "2.11.1", out _);
         }
         if (why == null)
         {
             Log("Info", "the cache is good: the levels come on at once");
             return expect == 0 ? 0 : 1;
         }
-        Log("Info", Converter.StartLine("4.2.0", why));
+        Log("Info", Converter.StartLine("4.3.0", why));
 
         // the coroutine: FirstRun.Run and Convert
         using (var held = CacheStore.TryLock(cache))
@@ -88,7 +88,7 @@ static class ConvertTest
                 return code == expect ? 0 : 1;
             }
             CacheStore.Commit(tmp, cache);
-            why = CacheStore.Check(cache, 7, "2.9.0", out var man);
+            why = CacheStore.Check(cache, 8, "2.11.1", out var man);
             if (why != null) { Log("Error", "F45-Redux converted the levels, but the result could not be used: " + why); return 1; }
             Log("Info", Converter.DoneLine(relay.DoneSeconds ?? clock.Elapsed.TotalSeconds - t0, man.total_bytes, cache));
             Log("Message", Converter.Ready);

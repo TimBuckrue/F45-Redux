@@ -54,6 +54,13 @@ class PackageTest(unittest.TestCase):
         self.assertNotIn("tools/package.py", names)
         self.assertNotIn("tools/install.py", names)
         self.assertNotIn("tools/build.py", names)
+        # the built-in hand poses are inside the DLL (resources poses/<name>.json), not files of their own in the zip
+        self.assertFalse([n for n in names if n.lower().startswith("poses/") or n.lower().endswith(".json") and n != "manifest.json"], names)
+        with open(os.path.join(BUILD, "release", package.DLL), "rb") as f:
+            dll = f.read()
+        for p in sorted(os.listdir(os.path.join(_env.ROOT, "poses"))):
+            if p.endswith(".json"):
+                self.assertIn(("poses/" + p).encode(), dll, p)
 
     def test_reproducible(self):
         a = self.make()

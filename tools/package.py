@@ -41,7 +41,8 @@ def version():
 
 
 def sources():
-    return sorted(glob.glob(os.path.join(ROOT, "src", "*.cs")))
+    """what the DLL is built from: the code and the built-in poses (embedded in it by tools\\build.py)"""
+    return sorted(glob.glob(os.path.join(ROOT, "src", "*.cs")) + glob.glob(os.path.join(ROOT, "poses", "*.json")))
 
 
 def files(build):

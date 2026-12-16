@@ -4,7 +4,7 @@
 
 Finds H3VR (--h3vr, then Steam), checks the build, reads the two Friendly 45 scenes (day: Friendly45_New, night:
 Friendly45_Dark), and writes the cache the plugin loads: meshes, textures, materials, colliders, lights, skies, the
-two main-menu thumbnails, and a manifest. Nothing is written into the H3VR install, and nothing in the cache may be
+two main-menu thumbnails, and a manifest. Since 2.11 it also converts H3VR's six flashlight attachments (lights/). Nothing is written into the H3VR install, and nothing in the cache may be
 shared: it is H3VR's content, converted on this PC.
 
 Since 4.0 the plugin runs this itself on the game's first start (with --progress, --no-previews, --no-lock, and
@@ -49,6 +49,7 @@ STAGES = (
     ("day: ", "the day level", 28),
     ("night: ", "the night level", 18),
     ("vault props", "props and targets", 9),
+    ("flashlights", "flashlights", 4),
     ("environment", "sky and lighting", 1),
     ("thumbnails and texts", "menu pictures and sounds", 11),
     ("textures", "textures", 7),
@@ -206,11 +207,11 @@ def run(a, out, logf, log, say, warn, pg):
         p = os.path.join(out, n)
         if n != "extract_log.txt" and os.path.isfile(p):
             os.remove(p)
-    for d in ("tex", "previews", "ui"):
+    for d in ("tex", "previews", "ui", "lights", "lights/tex", "lights/sfx"):
         dd = os.path.join(out, d)
         if os.path.isdir(dd):
             for f in os.listdir(dd):
-                if f.endswith((".f45t", ".png", ".jpg", ".ttf")):
+                if f.endswith((".f45t", ".png", ".jpg", ".ttf", ".wav", ".json", ".bin")):
                     os.remove(os.path.join(dd, f))
     from f45x.extract import Extractor
     ex = Extractor(install, out, {"previews": not a.no_previews, "terrain_res": a.terrain_res, "sky_max": a.sky_max,
@@ -235,7 +236,8 @@ def run(a, out, logf, log, say, warn, pg):
         for n in names:
             p = os.path.join(root, n)
             rel = os.path.relpath(p, out).replace("\\", "/")
-            if rel.startswith(("previews/", "analysis_tmp/")) or rel in ("manifest.json", "extract_log.txt", "report.json"):
+            if rel.startswith(("previews/", "analysis_tmp/")) or rel in ("manifest.json", "extract_log.txt", "report.json") \
+                    or VF.is_runtime_file(rel):      # 4.3: the plugin's own icons, left by an earlier game in this folder
                 continue
             files[rel] = {"size": os.path.getsize(p), "sha256": VF.sha256(p)}
     total = sum(f["size"] for f in files.values())

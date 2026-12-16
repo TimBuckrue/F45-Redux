@@ -37,8 +37,38 @@ namespace F45Redux
             bool listed = dir != null && dir.ChildItems.Contains(sp);
             var path = new List<string>();
             for (var d = dir; d != null; d = d.Parent) path.Insert(0, d.Name);
-            Check("the Vendo's list holds \"Thing Flinger\" in a target folder", inDb && listed && sp.ItemName == "Thing Flinger" && !sp.IsHidden && sp.Type == ItemSpawnerDef.ItemType.Misc,
-                  $"folder {VendoFlinger.FolderUsed} ('{(folder != null ? folder.Name : "missing")}'), in ItemDb {inDb}; the Vendo's folder provider lists it under {string.Join(" > ", path.ToArray())} ({(dir != null ? dir.ChildItems.Count + " items there" : "not found")}); name '{sp.ItemName}', type {sp.Type}, hidden {sp.IsHidden}");
+            // 4.3: in Tools and Toys, in a folder of its own named "Friendly 45" (the name the Vendo shows: the folder has no
+            // localization term), listed after the game's own sub-folders there
+            var parentDir = dir?.Parent;
+            var siblings = parentDir != null ? parentDir.ChildDirectories.Select(x => x.Name).ToList() : new List<string>();
+            bool place = path.Count >= 2 && path[path.Count - 1] == VendoFlinger.FolderName && path[path.Count - 2] == "Tools and Toys" && VendoFlinger.FolderUsed == VendoFlinger.FolderRef
+                         && folder == VendoFlinger.Folder && folder.Parent == ExternalReference<ItemSpawnerFolder>.Create(VendoFlinger.ToolsRef).GetAsset();
+            Check("the Vendo's list holds \"Thing Flinger\" in Tools and Toys > Friendly 45", place && inDb && listed && sp.ItemName == "Thing Flinger" && !sp.IsHidden && sp.Type == ItemSpawnerDef.ItemType.Misc,
+                  $"folder {VendoFlinger.FolderUsed} ('{(folder != null ? folder.Name : "missing")}'), in ItemDb {inDb}; the Vendo's folder provider lists it under {string.Join(" > ", path.ToArray())} ({(dir != null ? dir.ChildItems.Count + " items there" : "not found")}); " +
+                  $"the folders there, in the Vendo's order: {string.Join(", ", siblings.ToArray())}; name '{sp.ItemName}', type {sp.Type}, hidden {sp.IsHidden}");
+            // the game's own item pictures in the same list (Tools and Toys and its folders), for the icon check below
+            var gameAspects = new List<string>(); var aspects = new List<float>();
+            if (parentDir != null)
+            {
+                var stack = new Stack<Footlong.VendOS.ItemSpawner.IItemSpawnerDirectory>(); stack.Push(parentDir);
+                while (stack.Count > 0 && aspects.Count < 8)
+                {
+                    var d = stack.Pop();
+                    foreach (var c in d.ChildDirectories) stack.Push(c);
+                    foreach (var it in d.ChildItems)
+                    {
+                        if (aspects.Count >= 8 || it == sp || it.Sprite == null) continue;
+                        try
+                        {
+                            var h = it.Sprite.GetHandle();
+                            var s = h?.Object;
+                            if (s != null) { aspects.Add(s.rect.width / s.rect.height); gameAspects.Add($"{it.ItemName} {s.rect.width:0}x{s.rect.height:0}"); }
+                            h?.Release();
+                        }
+                        catch (Exception) { }
+                    }
+                }
+            }
 
             // ---- one of the game's own sandbox levels
             var indoor = all.FirstOrDefault(d => d != null && d.Guid == Registration.BorrowedGuid && !Registration.Defs.ContainsValue(d));
@@ -87,6 +117,22 @@ namespace F45Redux
                 Destroy(t);
             }
             Check("its icon in the Vendo's style (2:1, gray ground, the item drawn)", iconOk, iconDetail);
+            // 4.3: the same shape as the game's own pictures in the same list, drawn as they are for the Vendo's 3:1 item
+            // page, and 4.2's picture (true to 2:1, shown stretched) gone from the cache
+            float ours = VendoFlinger.Icon != null ? VendoFlinger.Icon.rect.width / VendoFlinger.Icon.rect.height : 0f;
+            bool oldGone = !File.Exists(Path.Combine(Plugin.CacheDir, VendoFlinger.OldIconFile));
+            Check("its icon has the aspect of the game's own item icons in the same list", aspects.Count > 0 && aspects.All(x => Mathf.Abs(x - ours) < 0.01f) && oldGone,
+                  $"ours {(VendoFlinger.Icon != null ? $"{VendoFlinger.Icon.rect.width:0}x{VendoFlinger.Icon.rect.height:0}" : "none")} ({ours:0.###}:1), drawn for {VendoFlinger.IconShownAspect:0}:1 as shown on the item page; " +
+                  $"the game's in Tools and Toys: {(gameAspects.Count == 0 ? "none read" : string.Join(", ", gameAspects.ToArray()))}; {VendoFlinger.OldIconFile} gone {oldGone}; framing: {VendoFlinger.IconFraming}");
+            // 4.3: with the icons drawn and 4.2's deleted, the start-up check (the same call FirstRun.Start makes) still
+            // judges the cache good, so the next start does not convert again (4.3.0's first runs did)
+            {
+                string cacheWhy = CacheStore.Check(Plugin.CacheDir, Plugin.CacheFormat, Plugin.MinExtractor, out var man);
+                var runListed = man?.files?.Keys.Where(CacheStore.IsRunTimeFile).ToList() ?? new List<string>();
+                var icons = Directory.Exists(Plugin.CacheDir) ? Directory.GetFiles(Plugin.CacheDir, "vendo_*.png").Select(Path.GetFileName).ToList() : new List<string>();
+                Check("after the icons were drawn, the cache still passes the start-up check (no conversion at the next start)", cacheWhy == null,
+                      $"{cacheWhy ?? "good"}; icons in the cache folder: {(icons.Count == 0 ? "none" : string.Join(", ", icons.ToArray()))}; run-time files the manifest lists (not checked): {(runListed.Count == 0 ? "none" : string.Join(", ", runListed.ToArray()))}");
+            }
 
             // spawn through the Vendo's own code (what its Spawn button calls)
             int before = VendoFlinger.Spawns;

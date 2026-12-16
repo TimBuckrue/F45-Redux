@@ -103,7 +103,9 @@ namespace F45Redux
             if (uo >= 0)
                 mesh.SetUVs(0, MemoryMarshal.Cast<byte, Vector2>(new ReadOnlySpan<byte>(bin, uo, v * 8)).ToArray());
             int co = CacheFormat.ColorOffset(mi);
-            if (co >= 0)
+            // 4.3: the trees' vertex colors (H3VR's wind mask) stay in the cache only. The game's Footlong Standard reads
+            // vertex color (scaled by _VertexColorStrength), so a color channel is given to the ground alone, as before
+            if (co >= 0 && !mi.wind)
             {
                 var cols = new Color32[v];
                 for (int i = 0; i < v; i++) cols[i] = new Color32(bin[co + i * 4], bin[co + i * 4 + 1], bin[co + i * 4 + 2], bin[co + i * 4 + 3]);

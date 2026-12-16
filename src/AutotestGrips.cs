@@ -42,6 +42,7 @@ namespace F45Redux
             public Rigidbody RB;
             public List<Footlong.GrabPoint> Points;
             public Footlong.HandPoseAsset Pose;
+            public Footlong.HandPoseAsset Pose2;      // 4.3: the pots' body grip pose (a hand at the side takes it)
             public Func<bool> Broken;
             public Func<string> LastCollision;
         }
@@ -52,9 +53,32 @@ namespace F45Redux
             return new GripTarget
             {
                 Name = g.name, Inter = g.Interactable, Thr = g.Throwable, RB = g.RB, Points = g.GripPoints.ToList(),
-                Pose = g.GripSetting?.Source?.mainPose, Broken = () => g == null || g.Broken,
+                Pose = g.GripSetting?.Source?.mainPose, Pose2 = g.GripSetting?.Body?.Asset, Broken = () => g == null || g.Broken,
                 LastCollision = () => (object)sh != null ? sh.LastCollision : null,
             };
+        }
+
+        /// <summary>4.3: a pose asset against a built-in pose: the wrist (hold) and the thumb's and four fingers' proximal bones
+        /// of both hands, rotations within 0.01 degrees (in double precision: Quaternion.Angle reads 0 below about 0.1
+        /// degree), the wrist within 0.01 mm</summary>
+        static bool SamePose(Footlong.HandPoseAsset a, HandPoseFiles.HandPoseData d, out string note)
+        {
+            note = "no pose";
+            if (a == null || d == null || a.rightHandPose == null || a.leftHandPose == null || d.Right == null || d.Left == null) return false;
+            double worstA = 0, worstP = 0;
+            foreach (var (p, q) in new[] { (a.rightHandPose, d.Right), (a.leftHandPose, d.Left) })
+            {
+                foreach (int i in new[] { 1, 3, 7, 12, 17, 22 })
+                {
+                    Quaternion x = p.boneRotations[i], y = q.boneRotations[i];
+                    double s = (double)x.x * y.x + (double)x.y * y.y + (double)x.z * y.z + (double)x.w * y.w < 0 ? -1 : 1;
+                    double dx = x.x - s * y.x, dy = x.y - s * y.y, dz = x.z - s * y.z, dw = x.w - s * y.w;
+                    worstA = Math.Max(worstA, 4 * Math.Asin(Math.Min(1, Math.Sqrt(dx * dx + dy * dy + dz * dz + dw * dw) / 2)) * 180 / Math.PI);
+                }
+                worstP = Math.Max(worstP, (p.bonePositions[1] - q.bonePositions[1]).magnitude);
+            }
+            note = $"worst of 12 bones {worstA:0.00000} deg, wrists {worstP * 1000:0.00000} mm";
+            return worstA < 0.01 && worstP < 1e-5;
         }
 
         /// <summary>every grab is measured after the same settle time (game time), the game's item and the props alike</summary>
@@ -90,7 +114,7 @@ namespace F45Redux
             m.OurPoint = gp != null && t.Points.Contains(gp);
             var shown = hand.animator != null ? hand.animator.GrabbingPoint : null;
             m.Pose = shown != null && shown.mainPose != null ? shown.mainPose.name : "none";
-            m.PoseShown = gp != null && shown == gp && t.Pose != null && gp.mainPose == t.Pose;
+            m.PoseShown = gp != null && shown == gp && ((t.Pose != null && gp.mainPose == t.Pose) || (t.Pose2 != null && gp.mainPose == t.Pose2) || PoseFiles.IsFilePose(gp.mainPose));   // 4.3: or a pose file's own pose
             m.EaseIn = hand.grabInfo.easeIn;
             m.SinceHold = hand.TimeSinceHolding;
             if (gp == null || hand.animator == null) return;
@@ -328,6 +352,46 @@ namespace F45Redux
                   $"ready {gr.Ready}; {ready.Count} of {present.Count} prop kinds with a borrowed pose: " + string.Join("; ", present.Select(id => $"{id}: {(gr.Settings.TryGetValue(id, out var st) ? st.Summary : "none")}; shape {(gr.Shapes.TryGetValue(id, out var sh) ? sh.ToString() : "?")}")) +
                   "; standee and clay thrower: free hold (no single sensible grip)");
             foreach (var e in gr.Events.ToList()) Log("grips log: " + e);
+            // 4.3: the pots' built-in hand poses (none of them has a file in the self-test's config folder): the body pose,
+            // both hands, in the computed pose's asset; the rim pose, the left hand from the resource and the right its
+            // mirror image across the grab point's local z plane (the pot's radial plane), in the group's own asset
+            {
+                var sb = new System.Text.StringBuilder(); bool ok = true; int n = 0;
+                foreach (var id in new[] { "ClayPotSmall", "ClayPotLarge" })
+                {
+                    var pot = b.Grabbables.FirstOrDefault(x => x != null && x.PropId == id && x.GripPoints.Count > 0);
+                    if (pot == null) { ok = false; sb.Append($"{id}: none with grab points in this level; "); continue; }
+                    n++;
+                    string bn = id + "_Body", rn = id + "_Rim";
+                    bool bFile = File.Exists(Path.Combine(PoseFiles.Folder, bn + ".json")), rFile = File.Exists(Path.Combine(PoseFiles.Folder, rn + ".json"));
+                    PoseFiles.TargetState(bn, out var bAsset, out var bFromFile, out var bFromBuiltIn);
+                    var bodyGps = pot.GripPoints.Where(g => g != null && PotBodyGrip.Parse(g.name, out _, out _)).ToList();
+                    bool bodyOk; string bNote;
+                    if (bFile) { bodyOk = bFromFile; bNote = "a file in the config folder is used instead"; }
+                    else
+                    {
+                        bool has = PoseFiles.BuiltIn(bn, 0, out var bd);
+                        bool same = SamePose(bAsset, bd, out bNote);
+                        bodyOk = has && bFromBuiltIn && same && bodyGps.Count > 0 && bodyGps.All(g => g.mainPose == bAsset);
+                        bNote = $"built in {has}, used {bFromBuiltIn}, {bodyGps.Count} grab points on {(bAsset != null ? bAsset.name : "none")}: {bNote}";
+                    }
+                    PoseFiles.GroupState(rn, out var own, out _, out var axis, out var rFromFile, out var rFromBuiltIn, out _);
+                    var rimGps = pot.GripPoints.Where(g => g != null && g.name.Length > 9 && g.name.StartsWith("F45 grip ", StringComparison.Ordinal) && char.IsDigit(g.name[9])).ToList();
+                    bool rimOk; string rNote;
+                    if (rFile) { rimOk = rFromFile; rNote = "a file in the config folder is used instead"; }
+                    else
+                    {
+                        bool has = PoseFiles.BuiltIn(rn, 2, out var rd);
+                        bool same = SamePose(own, rd, out rNote);
+                        bool leftOnly = rd != null && rd.HadLeft && !rd.HadRight;
+                        rimOk = has && leftOnly && axis == 2 && rFromBuiltIn && same && rimGps.Count > 0 && rimGps.All(g => g.mainPose == own);
+                        rNote = $"built in {has} (left hand only {leftOnly}), mirror plane local {"xyz"[Mathf.Clamp(axis, 0, 2)]}, used {rFromBuiltIn}, {rimGps.Count} grab points on {(own != null ? own.name : "none")}: right hand as the left's z-plane mirror, {rNote}";
+                    }
+                    ok &= bodyOk && rimOk;
+                    sb.Append($"{id}: body {(bodyOk ? "ok" : "WRONG")} ({bNote}); rim {(rimOk ? "ok" : "WRONG")} ({rNote}); ");
+                }
+                Check("the clay pots hold with their built-in hand poses (the body's both hands, the rim's left hand and its z-plane mirror)", ok && n == 2, sb.ToString());
+            }
 
             var hands = new[] { right, left };
             var rig = new HandRig();

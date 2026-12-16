@@ -10,18 +10,105 @@ RELEASE and leaves out the self-test and benchmark (src\\Autotest*.cs). tools\\p
 In a RETUBED release: --game <release>\\recompdata\\game, --bepinex <release>\\recompdata\\mods\\BepInEx,
 --roslyn <release>\\app\\tools\\roslyn, --dotnet <release>\\app\\dotnet\\dotnet.exe.
 References: every managed DLL of the game's Managed folder (its own mscorlib: -nostdlib), BepInEx.dll and 0Harmony.dll.
+The built-in hand poses (poses\\*.json, every file there) are embedded in the DLL as resources poses/<file>.json, in
+both builds. Each is checked first, as the plugin reads it (format 1, a hand, a hold, known bones, unit rotations); a
+bad one stops the build.
 Exit status 0 only when there are no errors; warnings are printed and counted.
 """
 import argparse
 import glob
+import json
+import math
 import os
+import re
 import struct
 import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.normpath(os.path.join(HERE, "..", "src"))
+POSES = os.path.normpath(os.path.join(HERE, "..", "poses"))
 NAME = "F45Redux"
+
+# HandPoseFile.BoneNames: the 26 bones in the game's order (the wrist is set by "hold", not in "bones")
+BONES = ["Palm", "Wrist", "ThumbMetacarpal", "ThumbProximal", "ThumbDistal", "ThumbTip",
+         "IndexMetacarpal", "IndexProximal", "IndexIntermediate", "IndexDistal", "IndexTip",
+         "MiddleMetacarpal", "MiddleProximal", "MiddleIntermediate", "MiddleDistal", "MiddleTip",
+         "RingMetacarpal", "RingProximal", "RingIntermediate", "RingDistal", "RingTip",
+         "LittleMetacarpal", "LittleProximal", "LittleIntermediate", "LittleDistal", "LittleTip"]
+# the names the plugin reads: <prop or light id>_Body, _Rim, or _Grip (docs\DEVELOPING.md, "Hand pose files")
+POSE_NAME = re.compile(r"^[A-Za-z0-9]+_(Body|Rim|Grip)\.json$")
+
+
+def _nums(o, k, n):
+    v = o.get(k) if isinstance(o, dict) else None
+    if not isinstance(v, list) or len(v) != n or not all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in v):
+        raise ValueError(f'"{k}" must be {n} numbers')
+    return v
+
+
+def _quat(o, k):
+    q = _nums(o, k, 4)
+    n = math.sqrt(sum(x * x for x in q))
+    if abs(n - 1) > 1e-3:
+        raise ValueError(f'"{k}" is not a unit rotation (length {n:.6f})')
+
+
+def _vec(o, k, limit):
+    if any(abs(x) > limit for x in _nums(o, k, 3)):
+        raise ValueError(f'"{k}" is more than {limit} m away')
+
+
+def check_pose(path):
+    """None for a good built-in pose file, else the reason (HandPoseFile.TryParse's rules, rotations unit length)"""
+    name = os.path.basename(path)
+    if not POSE_NAME.match(name):
+        return "the name is not <id>_Body.json, <id>_Rim.json, or <id>_Grip.json, so the plugin would never use it"
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError) as e:
+        return f"not valid JSON: {e}"
+    if not isinstance(d, dict) or d.get("format") != 1:
+        return '"format" must be 1'
+    hands = [h for h in ("right", "left") if d.get(h) is not None]
+    if not hands:
+        return 'neither "right" nor "left"'
+    for h in hands:
+        try:
+            hand = d[h]
+            if not isinstance(hand, dict) or not isinstance(hand.get("hold"), dict):
+                raise ValueError('"hold" is missing')
+            _vec(hand["hold"], "position", 2.0)
+            _quat(hand["hold"], "rotation")
+            bones = hand.get("bones") or {}
+            if not isinstance(bones, dict):
+                raise ValueError('"bones" must be an object')
+            for b, v in bones.items():
+                if b.lower() not in (x.lower() for x in BONES):
+                    raise ValueError(f'unknown bone "{b}"')
+                if b.lower() == "wrist":
+                    raise ValueError('the wrist is set by "hold", not in "bones"')
+                if not isinstance(v, dict):
+                    raise ValueError(f"{b} must be an object")
+                _quat(v, "rotation")
+                if "position" in v:
+                    _vec(v, "position", 0.5)
+        except ValueError as e:
+            return f"{h} hand: {e}"
+    return None
+
+
+def poses():
+    """[(path, resource name)] of the built-in poses; exits with the reasons when one is bad"""
+    files = sorted(glob.glob(os.path.join(POSES, "*.json")))
+    bad = [(p, check_pose(p)) for p in files]
+    bad = [(p, why) for p, why in bad if why]
+    if bad:
+        for p, why in bad:
+            print(f"poses\\{os.path.basename(p)}: {why}")
+        sys.exit(f"{NAME}: {len(bad)} bad built-in pose file(s), not built")
+    return [(p, "poses/" + os.path.basename(p)) for p in files]
 
 
 def is_managed(path):
@@ -87,12 +174,13 @@ def main(argv=None):
     sources = sorted(glob.glob(os.path.join(SRC, "*.cs")))
     if a.release:
         sources = [s for s in sources if not os.path.basename(s).startswith("Autotest")]
+    res = poses()
     os.makedirs(a.out, exist_ok=True)
     out = os.path.join(os.path.abspath(a.out), NAME + ".dll")
     rsp = os.path.join(a.out, NAME + ".rsp")
     lines = ["-nologo", "-nostdlib+", "-noconfig", "-target:library", "-optimize+", "-deterministic", "-langversion:9.0",
              "-nowarn:CS1701,CS1702", "-warn:4", f'-out:"{out}"'] + (["-define:RELEASE"] if a.release else []) + \
-        [f'-r:"{r}"' for r in refs] + [f'"{s}"' for s in sources]
+        [f'-r:"{r}"' for r in refs] + [f'-resource:"{p}",{n}' for p, n in res] + [f'"{s}"' for s in sources]
     with open(rsp, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     csc = find_csc(a.roslyn)
@@ -109,7 +197,7 @@ def main(argv=None):
         print("\n".join(errs[:60]) or text)
         print(f"{NAME}: compile failed ({len(errs)} errors, {len(warns)} warnings)")
         return 1
-    print(f"{NAME}: {out} ({os.path.getsize(out):,} bytes); {len(sources)} sources, {len(refs)} references; "
+    print(f"{NAME}: {out} ({os.path.getsize(out):,} bytes); {len(sources)} sources, {len(res)} built-in poses, {len(refs)} references; "
           f"{len(errs)} errors, {len(warns)} warnings")
     return 0
 

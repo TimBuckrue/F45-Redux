@@ -278,6 +278,7 @@ namespace F45Redux
         public int[][] sub;
         public float[] bounds;
         public bool collision;
+        public bool wind;                     // format 8: H3VR's tree colors (the wind mask), kept in the cache, not put on the mesh
     }
 
     public class RendInfo

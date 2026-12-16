@@ -23,9 +23,12 @@ static class CacheTest
     {
         string dir = args.Length > 0 ? args[0] : Path.Combine("..", "cache");
         var man = JsonConvert.DeserializeObject<Manifest>(File.ReadAllText(Path.Combine(dir, "manifest.json")));
-        Check("manifest", man != null && man.complete && man.format == 7, $"format {man?.format}, complete {man?.complete}, {man?.files?.Count} files, {man?.total_bytes / 1048576} MB");
-        int missing = man.files.Count(kv => !File.Exists(Path.Combine(dir, kv.Key)) || new FileInfo(Path.Combine(dir, kv.Key)).Length != kv.Value.size);
-        Check("files present with the manifest's sizes", missing == 0, $"{missing} missing or resized");
+        Check("manifest", man != null && man.complete && man.format == 8, $"format {man?.format}, complete {man?.complete}, {man?.files?.Count} files, {man?.total_bytes / 1048576} MB");
+        int missing = man.files.Count(kv => !CacheStore.IsRunTimeFile(kv.Key) && (!File.Exists(Path.Combine(dir, kv.Key)) || new FileInfo(Path.Combine(dir, kv.Key)).Length != kv.Value.size));
+        Check("files present with the manifest's sizes", missing == 0, $"{missing} missing or resized (the plugin's own icons are not counted)");
+        // 4.3: the start's own check (CacheStore.Check) judges this cache good, whatever icons the game left in it
+        string why = CacheStore.Check(dir, man.format, "0.0.0", out _);
+        Check("the plugin's start-up check judges the cache good", why == null, why ?? "good");
         string json = File.ReadAllText(Path.Combine(dir, "scene.json"));
         var scene = JsonConvert.DeserializeObject<SceneData>(json);
         if (scene != null)
@@ -89,6 +92,32 @@ static class CacheTest
                       $"{props.Count} throwers, {fl.nodes.Count} panel objects, {buttons} buttons, {fl.sprites.Count} sprites, {fl.fonts.Count} fonts ({string.Join(", ", fl.fonts.Select(f => f.name))}), values {string.Join("; ", sets.Select(k => k + " " + string.Join("/", fl.values.TryGetValue(k, out var v) ? v : new float[0])))}; {fbad} bad references");
             }
             else Check("clay thrower and its panel (format 7)", false, "no thrower data");
+            // format 8: the trees' vertex colors (H3VR's wind mask), and H3VR's flashlights under lights/
+            var wind = scene.meshes.Where(m => m.wind).ToList();
+            int windBad = 0; int firs = 0; var lows = new List<float>(); var tops = new List<float>(); var mids = new List<float>(); var levels = new List<float>();
+            byte[] wbin = File.ReadAllBytes(Path.Combine(dir, "meshes.bin"));
+            foreach (var m in wind) if (CacheFormat.ColorOffset(m) < 0) windBad++;
+            // the firs' most detailed meshes (the far cross cards and the poplar plants mask differently)
+            var firMeshes = scene.renderers.Where(r => r.name != null && r.name.StartsWith("Fir_") && r.mesh >= 0 && (r.lod == null || r.lod.Length < 2 || r.lod[1] == 0))
+                                           .Select(r => scene.meshes[r.mesh]).Where(m => m.wind).Distinct().ToList();
+            foreach (var m in firMeshes)
+            {
+                int co = CacheFormat.ColorOffset(m);
+                var a = CacheFormat.Decode(wbin, m);
+                var order = Enumerable.Range(0, m.v).OrderBy(i => a.Pos[i * 3 + 1]).ToList();
+                int n = Math.Max(1, m.v / 20);
+                lows.Add((float)order.Take(n).Average(i => wbin[co + i * 4] / 255.0));
+                tops.Add((float)order.Skip(m.v - n).Average(i => wbin[co + i * 4] / 255.0));
+                // 2.11.1: graded, as H3VR has it (2.11.0 clamped every nonzero red to 1): the middle fifth by height
+                mids.Add((float)order.Skip(2 * m.v / 5).Take(Math.Max(1, m.v / 5)).Average(i => wbin[co + i * 4] / 255.0));
+                levels.Add(Enumerable.Range(0, m.v).Select(i => wbin[co + i * 4]).Distinct().Count());
+                firs++;
+            }
+            Check("trees keep H3VR's wind mask (format 8)", wind.Count > 0 && windBad == 0 && firs > 0 && Median(lows) < 0.1f && Median(tops) > 0.9f && Median(mids) > 0.15f && Median(mids) < 0.85f && Median(levels) >= 16,
+                  $"{wind.Count} meshes with colors kept, {windBad} without; red at the lowest 5 % {Median(lows):F2}, in the middle fifth {Median(mids):F2} (pass 0.15 to 0.85), at the top 5 % {Median(tops):F2} " +
+                  $"(median of {firs} fir meshes; lowest 5 % from {(lows.Count > 0 ? lows.Min() : 0):F2} to {(lows.Count > 0 ? lows.Max() : 0):F2}); distinct red values per mesh {Median(levels):F0} (pass at least 16: 2.11.0 kept 2)");
+            bool lights = File.Exists(Path.Combine(dir, "lights", "lights.json")) && File.Exists(Path.Combine(dir, "lights", "meshes.bin"));
+            Check("H3VR's flashlights (format 8)", lights, lights ? "lights/lights.json and lights/meshes.bin present" : "lights/ missing");
         }
         var raw = JObject.Parse(json);
         Check("scene.json into the plugin's model", scene?.renderers != null && scene.materials != null && scene.meshes != null,
@@ -170,5 +199,6 @@ static class CacheTest
         Check("LOD groups", lodBad == 0 && scene.lodgroups.All(g => g.lods.Count > 0), $"{scene.lodgroups.Count} groups, {lodBad} bad references");
         Console.WriteLine($"cache test: {pass} passed, {fail} failed");
         return fail == 0 ? 0 : 1;
-    }
+        static float Median(List<float> v) { if (v.Count == 0) return float.NaN; var o = v.OrderBy(x => x).ToList(); return o[o.Count / 2]; }
+}
 }

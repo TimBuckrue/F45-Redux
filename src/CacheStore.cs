@@ -38,6 +38,10 @@ namespace F45Redux
                     return "the converted copy of the levels was made by an older version of the mod";
                 foreach (var kv in manifest.files)
                 {
+                    // 4.3: files the plugin itself writes into the cache while the game runs (the Vendo's icons) are not
+                    // converted data: present, missing, or half written, they never make the cache look damaged. An
+                    // extractor run by hand into a folder that already held them listed them in the manifest.
+                    if (IsRunTimeFile(kv.Key)) continue;
                     var p = Path.Combine(dir, kv.Key);
                     if (!File.Exists(p) || new FileInfo(p).Length != kv.Value.size)
                         return "the converted copy of the levels is damaged (" + kv.Key + " is missing or the wrong size)";
@@ -48,6 +52,18 @@ namespace F45Redux
             {
                 return "the converted copy of the levels could not be read (" + e.GetType().Name + ": " + e.Message + ")";
             }
+        }
+
+        /// <summary>4.3: a file the plugin writes into the cache folder at run time, not the extractor: the Vendo's icons
+        /// (vendo_*.png at the top: vendo_thing_flinger_3x1.png, 4.2's vendo_thing_flinger.png, vendo_light_*.png) and
+        /// anything in a runtime\ subfolder. The cache check and the extractor's manifest leave them out
+        /// (tools\f45x\verify.py, is_runtime_file, says the same).</summary>
+        internal static bool IsRunTimeFile(string rel)
+        {
+            if (string.IsNullOrEmpty(rel)) return false;
+            var r = rel.Replace('\\', '/');
+            if (r.StartsWith("runtime/", StringComparison.OrdinalIgnoreCase)) return true;
+            return r.IndexOf('/') < 0 && r.StartsWith("vendo_", StringComparison.OrdinalIgnoreCase) && r.EndsWith(".png", StringComparison.OrdinalIgnoreCase);
         }
 
         static bool AtLeast(string have, string need)

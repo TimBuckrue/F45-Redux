@@ -59,6 +59,38 @@ static class SetupTest
         Check("old extractor", CacheStore.Check(c, Format, Min, out _)?.Contains("older version") == true);
         MakeCache(c);
         Check("good cache", CacheStore.Check(c, Format, Min, out var man) == null && man != null && man.total_bytes == 125);
+        // 4.3: the plugin's own run-time files (the Vendo's icons) never make a cache look damaged: added, removed, or
+        // half written, and also when an extractor run in place listed them in the manifest (4.3.0's first runs: the
+        // manifest listed 4.2's vendo_thing_flinger.png, the plugin deleted it, every later start converted again)
+        {
+            var icons = new[] { "vendo_thing_flinger.png", "vendo_thing_flinger_3x1.png", "vendo_light_KlashLight.png", "vendo_light_CompactFlashlight1.png", "runtime/x.bin" };
+            File.WriteAllText(Path.Combine(c, "manifest.json"),
+                "{\"format\": " + Format + ", \"extractor\": \"2.9.0\", \"complete\": true, \"total_bytes\": 125, \"files\": {\"scene.json\": {\"size\": 2, \"sha256\": \"x\"}, \"tex/a.f45t\": {\"size\": 123, \"sha256\": \"y\"}" +
+                string.Concat(icons.Select(n => ", \"" + n + "\": {\"size\": 479318, \"sha256\": \"z\"}")) + "}}");
+            Directory.CreateDirectory(Path.Combine(c, "runtime"));
+            var states = new List<string>();
+            foreach (var mode in new[] { "absent", "present", "truncated", "empty" })
+            {
+                foreach (var n in icons)
+                {
+                    var p = Path.Combine(c, n);
+                    if (mode == "absent") { if (File.Exists(p)) File.Delete(p); }
+                    else File.WriteAllBytes(p, new byte[mode == "present" ? 479318 : mode == "truncated" ? 1000 : 0]);
+                }
+                var why = CacheStore.Check(c, Format, Min, out _);
+                if (why != null) states.Add(mode + ": " + why);
+            }
+            foreach (var n in icons) { var p = Path.Combine(c, n); if (File.Exists(p)) File.Delete(p); }
+            Check("run-time icons listed in the manifest, absent, present, truncated, or empty: the cache stays good", states.Count == 0, string.Join(" | ", states));
+            MakeCache(c);
+            foreach (var n in icons) File.WriteAllBytes(Path.Combine(c, n), new byte[17]);
+            Check("run-time icons not in the manifest, half written: the cache stays good", CacheStore.Check(c, Format, Min, out _) == null);
+            foreach (var n in icons) File.Delete(Path.Combine(c, n));
+            Check("run-time files are only the icons at the top and runtime\\",
+                  CacheStore.IsRunTimeFile("vendo_light_ScoutFlashlight.png") && CacheStore.IsRunTimeFile("runtime\\a.bin") && !CacheStore.IsRunTimeFile("thumb_day.png") &&
+                  !CacheStore.IsRunTimeFile("tex/vendo_a.png") && !CacheStore.IsRunTimeFile("scene.json") && !CacheStore.IsRunTimeFile("vendo_thing_flinger.json"));
+            MakeCache(c);
+        }
         File.WriteAllBytes(Path.Combine(c, "tex", "a.f45t"), new byte[5]);
         Check("damaged cache (a file the wrong size)", CacheStore.Check(c, Format, Min, out _)?.Contains("damaged") == true);
         File.Delete(Path.Combine(c, "tex", "a.f45t"));

@@ -87,11 +87,13 @@ namespace F45Redux
             }
             Plugin.Log.LogInfo(Converter.StartLine(Plugin.Version, why));
             plugin.StartCoroutine(Run(plugin));
+            BuildingTile.Begin(plugin);      // 4.3: a placeholder tile in the sandbox panel until the levels are ready
             return false;
         }
 
         static void Fail(string sentence)
         {
+            BuildingTile.End();
             Plugin.Log.LogError(sentence + Converter.Off);
         }
 
@@ -233,6 +235,7 @@ namespace F45Redux
         {
             if (seconds > 0)
                 Plugin.Log.LogInfo(Converter.DoneLine(seconds, Plugin.Manifest.total_bytes, Plugin.CacheDir));
+            BuildingTile.End();              // 4.3: the placeholder goes; the two levels take its place below, in this frame
             if (!plugin.Activate())
                 return;
             int panels = Registration.AddToOpenPanels();

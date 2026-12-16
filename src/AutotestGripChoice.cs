@@ -32,6 +32,136 @@ namespace F45Redux
             Physics.SyncTransforms();
         }
 
+        /// <summary>4.3: a hand's first body grip ("F45 grip side R 0" or "L 0"; before 4.3 "F45 grip side 0")</summary>
+        static bool IsSide0(Footlong.GrabPoint gp, Footlong.InteractionHand hand) =>
+            gp != null && (gp.name == "F45 grip side 0" || gp.name == PotBodyGrip.Name(hand.xrHand == Footlong.Input.XRHand.Left ? 1 : 0, 0));
+
+        /// <summary>4.3: puts the prop so that the hand's unanimated palm is where (palmW, palmQ) is now, given with the prop where it lies</summary>
+        static void PlaceForPalm(F45Grabbable g, Vector3 palmW, Quaternion palmQ, Footlong.InteractionHand hand)
+        {
+            var t = g.transform;
+            var inv = Quaternion.Inverse(palmQ);
+            var relRot = inv * t.rotation; var relPos = inv * (t.position - palmW);
+            var hp = hand.animator.GetUnanimatedPalmPosition(); var hq = hand.animator.GetUnanimatedPalmRotation();
+            var rot = hq * relRot; var pos = hp + hq * relPos;
+            bool kin = g.RB.isKinematic;
+            g.RB.isKinematic = true;
+            g.RB.position = pos; g.RB.rotation = rot; t.SetPositionAndRotation(pos, rot);
+            g.RB.isKinematic = kin;
+            if (!kin) { g.RB.linearVelocity = Vector3.zero; g.RB.angularVelocity = Vector3.zero; }
+            Physics.SyncTransforms();
+        }
+
+        /// <summary>4.3: the pots' grab choice from a hand as a player brings it, not from a grip's exact pose. The side: the
+        /// palm 15 mm off the wall, halfway between two of the hand's body grips, turned 20 degrees either way about the
+        /// pot's axis and tilted 15 degrees, low, in the middle, and high on the wall: the game must choose a body grip of
+        /// that hand, and the hold must stay at the height the hand took it (the Edge shape's slide, within 15 mm). The rim:
+        /// the palm in a rim grip's hold pose, turned 15 degrees either way and 10 mm out: the game must choose a rim grip.
+        /// Before 4.3 the side grips held the rim (the bowl's hold), so a hand on the side got the rim.</summary>
+        IEnumerator BodyAndRimChoice(string id, List<F45Grabbable> pots, Dictionary<F45Grabbable, (Vector3 pos, Quaternion rot, bool kin)> homes, Footlong.InteractionHand[] hands)
+        {
+            string what = $"{id}: a hand closing on the side holds the body there, and a hand on the rim holds the rim (both hands)";
+            var st = pots.Count > 0 ? pots[0].GripSetting : null;
+            if (st == null || st.Body == null) { Check(what, false, "no body grips: " + (st?.SideSummary ?? "no grips")); yield break; }
+            var sb = new System.Text.StringBuilder();
+            int sideN = 0, sideOk = 0, rimN = 0, rimOk = 0, next = 0;
+            F45Grabbable NextPot()
+            {
+                for (int k = 0; k < pots.Count; k++) { var c = pots[(next + k) % pots.Count]; if (c != null && !c.Broken && !c.Interactable.IsBeingHeld) { next = (next + k + 1) % pots.Count; return c; } }
+                return null;
+            }
+            foreach (var hand in hands)
+            {
+                int hi = hand.xrHand == Footlong.Input.XRHand.Left ? 1 : 0;
+                var trials = new List<(bool side, float a, float b)>();
+                foreach (float frac in new[] { -0.8f, 0f, 0.8f }) foreach (float yaw in new[] { -20f, 20f }) trials.Add((true, frac, yaw));
+                foreach (float k in new[] { 0f, 3f }) foreach (float yaw in new[] { -15f, 15f }) trials.Add((false, k, yaw));
+                foreach (var tr in trials)
+                {
+                    var pot = NextPot();
+                    if (pot == null) { sb.Append($"{hand.xrHand}: no intact pot left; "); break; }
+                    string label = tr.side ? $"{hand.xrHand} side {(tr.a < 0f ? "low" : tr.a > 0f ? "high" : "middle")} {tr.b:+0;-0} deg" : $"{hand.xrHand} rim {tr.a:0} {tr.b:+0;-0} deg";
+                    Footlong.GrabPoint got = null; float dz = float.NaN; string err = null, scores = "";
+                    Protect(pot, true);
+                    try
+                    {
+                        if (hand.IsHoldingSomething) hand.ForceDrop();
+                        hand.doNotDrop.Set(3f);
+                        var pt = pot.transform;
+                        var axisW = pt.TransformDirection(st.Axis).normalized;
+                        Vector3 palmW; Quaternion palmQ; Footlong.GrabPoint want;
+                        if (tr.side)
+                        {
+                            want = pot.GripPoints.FirstOrDefault(x => x != null && x.name == PotBodyGrip.Name(hi, 0));
+                            if (want == null) throw new Exception("no body grip " + PotBodyGrip.Name(hi, 0));
+                            var pose = want.mainPose.GetHandPose(hand.xrHand);
+                            palmW = want.transform.position + want.transform.rotation * pose.GetPalmPosition();
+                            palmQ = want.transform.rotation * pose.GetPalmRotation();
+                            palmW += want.transform.forward * (tr.a * st.Body.Length * 0.5f) + want.transform.up * 0.015f;
+                            var az = Quaternion.AngleAxis(180f / PotBodyGrip.Copies, axisW);          // halfway to the next one
+                            palmW = pt.position + az * (palmW - pt.position); palmQ = az * palmQ;
+                            var tangent = Vector3.Cross(axisW, palmW - pt.position).normalized;
+                            palmQ = Quaternion.AngleAxis(tr.b, axisW) * Quaternion.AngleAxis(15f, tangent) * palmQ;
+                        }
+                        else
+                        {
+                            want = pot.GripPoints.FirstOrDefault(x => x != null && x.name == "F45 grip " + (int)tr.a);
+                            if (want == null) throw new Exception("no rim grip " + (int)tr.a);
+                            var hp = want.GetPalmHoldPose(hand.xrHand);
+                            palmW = want.transform.position + want.transform.rotation * hp.position;
+                            palmQ = want.transform.rotation * hp.rotation;
+                            var radial = palmW - pt.position; radial -= Vector3.Dot(radial, axisW) * axisW;
+                            palmW += radial.normalized * 0.010f;
+                            palmQ = Quaternion.AngleAxis(tr.b, axisW) * palmQ;
+                        }
+                        PlaceForPalm(pot, palmW, palmQ, hand);
+                        // the hover point where the hand has it (an untracked rig's, over 25 cm off, at the hand's own offset)
+                        Transform hv = hoverField != null ? hoverField.GetValue(hand) as Transform : null;
+                        Vector3 hvLocal = hv != null ? hv.localPosition : Vector3.zero;
+                        var hpalm = hand.animator.GetUnanimatedPalmPosition();
+                        bool moved = hv != null && (hv.position - hpalm).magnitude > 0.25f;
+                        if (moved) hv.position = hpalm + hand.animator.GetUnanimatedPalmRotation() * PotBodyGrip.DefaultHover[hi];
+                        try
+                        {
+                            scores = ScoresText(pot, want, hand);
+                            hand.ForceGrab(pot.Interactable, null, Footlong.InteractionHand.GrabInput.Grip);
+                            got = hand.grabInfo.grabPoint;
+                            if (got != null && PotBodyGrip.Parse(got.name, out _, out _))
+                            {
+                                var hold = got.GetPalmHoldPose(hand.xrHand);
+                                var holdW = got.transform.position + got.transform.rotation * hold.position;
+                                dz = Vector3.Dot(holdW - hand.animator.GetUnanimatedPalmPosition(), got.transform.forward);
+                            }
+                        }
+                        finally { if (moved) hv.localPosition = hvLocal; }
+                    }
+                    catch (Exception e) { err = e.GetType().Name + ": " + e.Message; }
+                    bool ok;
+                    if (tr.side)
+                    {
+                        sideN++;
+                        ok = got != null && PotBodyGrip.Parse(got.name, out var gh, out _) && gh == hi && Mathf.Abs(dz) <= 0.015f;
+                        if (ok) sideOk++;
+                    }
+                    else
+                    {
+                        rimN++;
+                        ok = got != null && got.name.Length > 9 && got.name.StartsWith("F45 grip ", StringComparison.Ordinal) && char.IsDigit(got.name[9]);
+                        if (ok) rimOk++;
+                    }
+                    sb.Append($"{label} -> {(got != null ? got.name : "none")}{(float.IsNaN(dz) ? "" : $" (held {dz * 1000f:0} mm along the wall from where the palm was)")}{(err != null ? " " + err : "")}{(ok ? "" : "; " + scores)}; ");
+                    try { if (hand.IsHoldingSomething) hand.ForceDrop(); } catch (Exception) { }
+                    var home = homes[pot];
+                    PutBack(pot, home.pos, home.rot, home.kin);
+                    yield return new WaitForFixedUpdate();
+                    Protect(pot, false);
+                    yield return null;
+                }
+            }
+            Check(what, sideN > 0 && rimN > 0 && sideOk == sideN && rimOk == rimN,
+                  $"side: a body grip of that hand, held where it was taken (15 mm), {sideOk} of {sideN}; rim: a rim grip {rimOk} of {rimN}; {sb}");
+        }
+
         static readonly System.Reflection.FieldInfo hoverField = typeof(Footlong.InteractionHand).GetField("hoverPos", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
         string LastScores = "";
 
@@ -199,7 +329,7 @@ namespace F45Redux
                 var pots = b.Grabbables.Where(x => x != null && x.PropId == id && !x.Broken && x.isActiveAndEnabled && x.GripPoints.Count > 0 && !x.Interactable.IsBeingHeld).ToList();
                 gr.Shapes.TryGetValue(id, out var shape);
                 var st = pots.Count > 0 ? pots[0].GripSetting : null;
-                string what = $"{id}: each of its 16 grips (rim 8, side 8) chosen when the hand is in its pose (both hands)";
+                string what = $"{id}: each of its grips (rim 8 for both hands, body 16 per hand) chosen when the hand is in its pose (both hands)";
                 if (pots.Count == 0 || shape == null || st == null) { Check(what, false, "no intact pot with grips"); continue; }
                 Log($"{id}: shape {shape}; side grip {st.SideSummary ?? "none"}");
                 if (!pots[0].GripPoints.Any(x => x.name.StartsWith("F45 grip side", StringComparison.Ordinal))) { Check(what, false, "no side grip: " + (st.SideSummary ?? "?")); continue; }
@@ -216,6 +346,8 @@ namespace F45Redux
                         if (pot == null) { sb.Append($"{hand.xrHand} grip {gi}: no intact pot left; "); continue; }
                         used.Add(pot);
                         var gp = pot.GripPoints[gi];
+                        // 4.3: each hand has its own body grips; the other hand's are not offered to it
+                        if ((gp.allowHandedness & (hand.xrHand == Footlong.Input.XRHand.Left ? Footlong.Player.Handedness.Left : Footlong.Player.Handedness.Right)) == 0) continue;
                         bool isSide = gp.name.Contains("side");
                         var m = new GripMeasure(); Footlong.GrabPoint got = null;
                         Protect(pot, true);
@@ -228,7 +360,7 @@ namespace F45Redux
                         if (m.Within(0.025f, 20f)) placedOk++;
                         if (!ok) sb.Append($"{hand.xrHand} {gp.name} -> {(got != null ? got.name : "none")} ({m.Dist * 1000f:0} mm, {m.Angle:0} deg{(m.Error != null ? ", " + m.Error : "")}; {LastScores}); ");
                         // the side grip 0 of each hand: how far the drawn hand goes into the pot's shell, and two pictures
-                        if (gp.name == "F45 grip side 0")
+                        if (IsSide0(gp, hand))
                         {
                             var (worst, bone, nv, where) = Penetration(pot, shape, hand, 0f);
                             if (got == gp && nv > 0) { penMax = Mathf.Max(penMax, worst); penRead++; }
@@ -251,11 +383,14 @@ namespace F45Redux
                       $"{penRead} of 2 hands held by side grip 0 with glove vertices read (none read fails); deepest {penMax * 1000f:0.0} mm; {pens}");
                 Log($"{id}: {pens}(the glove fit at load: {(F45Grips.SkinNotes.TryGetValue(id, out var sn) ? sn : "not run")}; build-time check of the pose's bones: {st.SideSummary})");
 
+                // 4.3: a hand closing on the side holds the body where it took it, a hand on the rim holds the rim
+                yield return StartCoroutine(BodyAndRimChoice(id, pots, homes, hands));
+
                 // a palmed pot still breaks when shot, and lets go of the hand. (3.2 dropped it from 3 m: H3VR's collision rule
                 // gives an undamaged pot about 640 of its 1000 at the 7 m/s it reaches, so a fresh pot survives that fall,
                 // as in H3VR; the shot is the certain break.)
                 var dp = pots.FirstOrDefault(x => x != null && !x.Broken);
-                var side0 = dp != null ? dp.GripPoints.FirstOrDefault(x => x.name == "F45 grip side 0") : null;
+                var side0 = dp != null ? dp.GripPoints.FirstOrDefault(x => IsSide0(x, right)) : null;
                 string whatP = $"{id}: a pot held by a side grip still breaks when shot, and the hand lets go";
                 if (dp == null || side0 == null) { Check(whatP, false, "no intact pot left"); continue; }
                 var mP = new GripMeasure(); Footlong.GrabPoint gotP = null;

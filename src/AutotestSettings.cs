@@ -60,13 +60,14 @@ namespace F45Redux
             var sp = b.SpawnPos;
             yield return StartCoroutine(Picture(b, "far_hills", sp + new Vector3(0f, 1.7f, 0f), sp + new Vector3(0f, 8f, 600f), 70f));
 
-            // the settings: defaults as H3VR (High, AO off by the user's wish); 4.1: no Texture Quality of the mod's own
+            // the settings: Shadow Quality default Medium (4.3, the owner; H3VR's is High), AO off by the user's wish; 4.1: no
+            // Texture Quality of the mod's own
             Log("settings: " + F45Graphics.LastApplied + "; page hook " + F45SettingsPage.HookState + "; shader bundle " + (F45Graphics.ShadersPresent ? "present" : "absent"));
             string s0 = F45Graphics.CfgShadow.Value; bool a0 = F45Graphics.CfgAo.Value;
             bool noTexEntry = !F45Graphics.CfgShadow.ConfigFile.Keys.Any(k => k.Section == F45Graphics.Section && k.Key == "TextureQuality");
             Check("settings carry H3VR's option names and order (3.8: Low and Potato, the same as Turbo Potato, removed; 4.1: no Texture Quality of the mod's own)",
                   F45Graphics.ShadowNames.SequenceEqual(new[] { "Ultra", "High", "Medium", "Turbo Potato" }) && F45Graphics.AoNames.SequenceEqual(new[] { "Off", "On" }) &&
-                  (string)F45Graphics.CfgShadow.DefaultValue == "High" && (bool)F45Graphics.CfgAo.DefaultValue == false &&
+                  (string)F45Graphics.CfgShadow.DefaultValue == "Medium" && (bool)F45Graphics.CfgAo.DefaultValue == false &&
                   F45Graphics.PostNames.SequenceEqual(new[] { "H3VR2", "H3VR" }) && (string)F45Graphics.CfgPost.DefaultValue == "H3VR" && noTexEntry,
                   $"shadow {string.Join("/", F45Graphics.ShadowNames)} (default {F45Graphics.CfgShadow.DefaultValue}), AO default {F45Graphics.CfgAo.DefaultValue}, " +
                   $"post-processing {string.Join("/", F45Graphics.PostNames)} (default {F45Graphics.CfgPost.DefaultValue}); now {s0}, {a0}, {F45Graphics.CfgPost.Value}; " +

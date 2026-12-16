@@ -62,7 +62,7 @@ class ConvertTest(unittest.TestCase):
         old = os.path.join(bep, "cache", "Friendly45Range")                   # 4.0 and 4.1: the mod's old name
         os.makedirs(old)
         with open(os.path.join(old, "manifest.json"), "w") as f:
-            json.dump({"format": 7, "extractor": "2.10.0", "complete": True, "total_bytes": 0, "files": {}}, f)
+            json.dump({"format": 8, "extractor": "2.11.1", "complete": True, "total_bytes": 0, "files": {}}, f)
         with open(old + ".extract_log.txt", "w") as f:
             f.write("an old failure")
         open(old + ".lock", "w").close()
@@ -74,6 +74,30 @@ class ConvertTest(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(new, "manifest.json")))
         self.assertTrue(os.path.isfile(new + ".extract_log.txt"))
         self.assertFalse(os.path.exists(old) or os.path.exists(old + ".lock") or os.path.exists(old + ".extract_log.txt"))
+
+    def test_cache_of_4_2_is_converted_again(self):
+        # 4.3 (cache format 8, extractor 2.11.0: H3VR's flashlights): a 4.2 cache counts as old and is made again, once
+        bep = self.bepinex("from42")
+        cache = os.path.join(bep, "cache", "F45Redux")
+        os.makedirs(cache)
+        with open(os.path.join(cache, "manifest.json"), "w") as f:
+            json.dump({"format": 7, "extractor": "2.10.0", "complete": True, "total_bytes": 0, "files": {}}, f)
+        r = self.run_first_start(bep, "--no-steam", "--expect", "2")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("older version of the mod", r.stdout)
+        self.assertNotIn("the cache is good", r.stdout)
+
+    def test_cache_of_2_11_0_is_converted_again(self):
+        # 2.11.1: a format 8 cache of 2.11.0 has the trees' wind mask clamped to 0 or 1, so it is made again, once
+        bep = self.bepinex("from2110")
+        cache = os.path.join(bep, "cache", "F45Redux")
+        os.makedirs(cache)
+        with open(os.path.join(cache, "manifest.json"), "w") as f:
+            json.dump({"format": 8, "extractor": "2.11.0", "complete": True, "total_bytes": 0, "files": {}}, f)
+        r = self.run_first_start(bep, "--no-steam", "--expect", "2")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("older version of the mod", r.stdout)
+        self.assertNotIn("the cache is good", r.stdout)
 
     @unittest.skipUnless(os.environ.get("F45_FULL") == "1", "set F45_FULL=1 for the full conversion (about 80 s)")
     def test_full_first_start_over_an_old_cache(self):

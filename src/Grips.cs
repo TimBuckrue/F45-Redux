@@ -56,6 +56,7 @@ namespace F45Redux
         public bool BothFaces;
         public string SideItem, SideGrabPoint;
         public int SideCopies;
+        public bool Body;      // 4.3: the side grips hold the pot's body (PotBodyGrip; SideCopies per hand), the side item only lends its grip sound
     }
 
     /// <summary>a prop's geometry from its own mesh (body-local, unscaled), as the grip rules need it</summary>
@@ -144,6 +145,8 @@ namespace F45Redux
         public Quaternion SideRotBase = Quaternion.identity;   // 3.6: the side grip's rotation before the glove fit
         public bool SideRotBaseSet;
         public string SideMulNote = "";
+        public PotBodyGrip.Result Body;      // 4.3: the pot's body grips (null: none)
+        public Vector3 BodyOff;              // 4.3: their glove fit, along copy 0's wall normal
     }
 
     public class F45Grips : MonoBehaviour
@@ -154,9 +157,9 @@ namespace F45Redux
         {
             new GripRecipe { Id = "SodaCanSarge", Kind = GripKind.Cylinder, Item = "LootItem_JuiceGlass", GrabPoint = "_Grab", Shape = "borrowed", Copies = 1, Position = new Vector3(0f, -0.012f, 0f), Euler = new Vector3(-90f, 0f, 0f), Axis = new Vector3(0f, 1f, 0f),
                 About = "the can stands on its bottom: y runs up its axis (+y: the can rises in the hand); x and z are across it" },
-            new GripRecipe { Id = "ClayPotSmall", Kind = GripKind.PotRim, SideItem = "LootItem_Bowl_Small", SideGrabPoint = "_Grab", SideCopies = 8, Item = "LootItem_Plate_Small", GrabPoint = "_Grab1", Shape = "point", Copies = 8, Position = new Vector3(0.0921f, 0.085f, 0f), Euler = new Vector3(0f, 180f, -150f), Axis = new Vector3(0f, 1f, 0f),
+            new GripRecipe { Id = "ClayPotSmall", Kind = GripKind.PotRim, SideItem = "LootItem_Bowl_Small", SideGrabPoint = "_Grab", SideCopies = PotBodyGrip.Copies, Body = true, Item = "LootItem_Plate_Small", GrabPoint = "_Grab1", Shape = "point", Copies = 8, Position = new Vector3(0.0921f, 0.085f, 0f), Euler = new Vector3(0f, 180f, -150f), Axis = new Vector3(0f, 1f, 0f),
                 About = "the pot stands on its base, open side up: y runs up its axis (+y: the pot rises in the hand); x points from its axis out to the grip on the rim (+x: the hand slides toward the inside of the pot)" },
-            new GripRecipe { Id = "ClayPotLarge", Kind = GripKind.PotRim, SideItem = "LootItem_Bowl_Large", SideGrabPoint = "_Grab", SideCopies = 8, Item = "LootItem_Plate_Small", GrabPoint = "_Grab1", Shape = "point", Copies = 8, Position = new Vector3(0.1518f, 0.145f, 0f), Euler = new Vector3(0f, 180f, -150f), Axis = new Vector3(0f, 1f, 0f),
+            new GripRecipe { Id = "ClayPotLarge", Kind = GripKind.PotRim, SideItem = "LootItem_Bowl_Large", SideGrabPoint = "_Grab", SideCopies = PotBodyGrip.Copies, Body = true, Item = "LootItem_Plate_Small", GrabPoint = "_Grab1", Shape = "point", Copies = 8, Position = new Vector3(0.1518f, 0.145f, 0f), Euler = new Vector3(0f, 180f, -150f), Axis = new Vector3(0f, 1f, 0f),
                 About = "the pot stands on its base, open side up: y runs up its axis (+y: the pot rises in the hand); x points from its axis out to the grip on the rim (+x: the hand slides toward the inside of the pot)" },
             new GripRecipe { Id = "ClayPigeonSmall", Kind = GripKind.DiscRim, Item = "LootItem_Plate_Small", GrabPoint = "_Grab1", Shape = "point", Copies = 8, Position = new Vector3(0.05f, 0.0002f, 0f), Euler = new Vector3(0f, 0f, 120f), Axis = new Vector3(0f, 1f, 0f),
                 About = "the pigeon lies dome up: y is its axis (+y: it rises in the hand, toward the thumb side); x points from its center out to the grip on the edge (+x: the edge goes deeper into the hand)" },
@@ -259,7 +262,7 @@ namespace F45Redux
         static GripRecipe RecipeOf(string id) => Recipes.FirstOrDefault(r => r.Id == id);
 
         /// <summary>how many grab points a recipe puts on its prop</summary>
-        internal static int GripCount(GripRecipe r) => r.Copies * (r.BothFaces ? 2 : 1) + (r.SideItem != null ? r.SideCopies : 0);
+        internal static int GripCount(GripRecipe r) => r.Copies * (r.BothFaces ? 2 : 1) + (r.SideItem != null ? r.SideCopies * (r.Body ? 2 : 1) : 0);
 
         /// <summary>the built-in grip of a prop (its recipe)</summary>
         GripEntry EntryFor(string id)
@@ -568,6 +571,9 @@ namespace F45Redux
         {
             st.SideMul = 1f;
             if (st.SideSource == null || st.Source == null) { st.SideMulNote = ""; return; }
+            // 4.3: the body grips sit where the hand's hover point is while it holds the pot, 10 cm or more from the rim
+            // grips: no multiplier (PotBodyGrip)
+            if (st.Body != null) { st.SideMulNote = "body grips: no distance multiplier"; return; }
             var rims = new List<(Vector3 p, Quaternion q)>(); var sides = new List<(Vector3 p, Quaternion q)>();
             for (int k = 0; k < st.Copies; k++) { var a = Quaternion.AngleAxis(360f * k / st.Copies, st.Axis); rims.Add((a * st.Position, a * st.Rotation)); }
             for (int k = 0; k < st.SideCopies; k++) { var a = Quaternion.AngleAxis(360f * k / st.SideCopies, st.Axis); sides.Add((a * st.SidePosition, a * st.SideRotation)); }
@@ -701,6 +707,20 @@ namespace F45Redux
             {
                 var st = kv.Value;
                 if (st.SideSource == null || !shapes.TryGetValue(kv.Key, out var shape)) continue;
+                if (st.Body != null)
+                {
+                    // 4.3: the body grips: moved along the wall's normal only (PotBodyGrip.Fit)
+                    try
+                    {
+                        var (off, bnote) = PotBodyGrip.Fit(gl, st, shape);
+                        st.BodyOff = off; sideFit[kv.Key] = (off, 0f);
+                        int nb = PotBodyGrip.Reposition(registered, kv.Key, st);
+                        SkinNotes[kv.Key] = bnote;
+                        Note($"{kv.Key}: {bnote}; set on {nb} body grab point(s)");
+                    }
+                    catch (Exception e) { Note($"{kv.Key}: fitting the body grips to the glove: {e.Message}"); }
+                    continue;
+                }
                 try
                 {
                     var R = SkinInPose(gl, Footlong.Input.XRHand.Right, st.SideSource);
@@ -925,7 +945,17 @@ namespace F45Redux
                 if (!sbw.Done) { why = "waiting"; return false; }
                 var ssrc = sbw.Error == null ? sbw.Find(rec.SideGrabPoint) : null;
                 string shw = null;
-                if (ssrc != null && SideGrip(shape, sbw, ssrc, out var spos, out var srot, out shw))
+                PotBodyGrip.Result body = null;
+                if (ssrc != null && rec.Body && (body = PotBodyGrip.Build(shape, id)) != null)
+                {
+                    // 4.3: the pot held by its body (the side item only lends its grip sound)
+                    st.SideSource = ssrc; st.Body = body; st.SideCopies = rec.SideCopies;
+                    st.BodyOff = sideFit.TryGetValue(id, out var bfit) ? bfit.off : Vector3.zero;
+                    SideMultiplier(st);
+                    st.SideSummary = $"{rec.SideCopies} body grab points per hand (pose {body.Asset.name}, grip sound of {rec.SideItem}/{ssrc.name}): {body.Note}";
+                }
+                else if (ssrc != null && rec.Body) st.SideSummary = "no side grip: the pot's wall could not be measured";
+                else if (ssrc != null && SideGrip(shape, sbw, ssrc, out var spos, out var srot, out shw))
                 {
                     st.SideSource = ssrc; st.SidePosition = spos; st.SideRotation = srot; st.SideCopies = rec.SideCopies;
                     st.SideBase = spos; st.SideBaseSet = true;
@@ -1007,7 +1037,8 @@ namespace F45Redux
             for (int k = 0; k < st.Copies; k++)
             {
                 var around = Quaternion.AngleAxis(360f * k / st.Copies, st.Axis);
-                AddGrip(g, st.Source, "F45 grip " + k, around * pos, around * rot, S, st.Shape, false, weight);
+                // 4.3: a pose file for the group replaces the borrowed pose on these grab points (PoseFiles)
+                PoseFiles.Use(AddGrip(g, st.Source, "F45 grip " + k, around * pos, around * rot, S, st.Shape, false, weight), PoseFiles.GripGroup(g.PropId));
             }
             if (st.BothFaces)
                 for (int k = 0; k < st.Copies; k++)
@@ -1019,9 +1050,18 @@ namespace F45Redux
                     var d = pf - st.FaceCenter; var radial = d - Vector3.Dot(d, st.FaceNormal) * st.FaceNormal;
                     if (radial.sqrMagnitude < 1e-8f) continue;
                     var flip = Quaternion.AngleAxis(180f, radial.normalized);
-                    AddGrip(g, st.Source, "F45 grip back " + k, st.FaceCenter + flip * d, flip * rf, S, st.Shape, true, true);
+                    PoseFiles.Use(AddGrip(g, st.Source, "F45 grip back " + k, st.FaceCenter + flip * d, flip * rf, S, st.Shape, true, true), PoseFiles.GripGroup(g.PropId));
                 }
-            if (st.SideSource != null)
+            if (st.SideSource != null && st.Body != null)
+                // 4.3: the body grips, each hand its own (PotBodyGrip); not offered to a distance grab, as before
+                for (int k = 0; k < PotBodyGrip.Copies; k++)
+                    for (int h = 0; h < 2; h++)
+                    {
+                        var around = Quaternion.AngleAxis(360f * k / PotBodyGrip.Copies, st.Axis);
+                        var bg = AddGrip(g, st.SideSource, PotBodyGrip.Name(h, k), around * (st.Body.Pos[h] + st.BodyOff), around * st.Body.Rot[h], S, "point", true, true);
+                        PotBodyGrip.Setup(bg, st.Body, h);
+                    }
+            else if (st.SideSource != null)
                 for (int k = 0; k < st.SideCopies; k++)
                 {
                     var around = Quaternion.AngleAxis(360f * k / st.SideCopies, st.Axis);
@@ -1103,6 +1143,7 @@ namespace F45Redux
                 PollBorrows();
                 if (waiting.Count > 0)
                     foreach (var id in waiting.ToList()) { var e = EntryFor(id); if (e == null || StartBorrow(e.item).Done) ApplyId(id, "item loaded"); }
+                PoseFiles.Poll();       // pose files changed on disk (4 times a second, in the mod's levels only)
                 if (Time.realtimeSinceStartup < nextPoll) return;
                 nextPoll = Time.realtimeSinceStartup + 1f;
                 TrackHover();
