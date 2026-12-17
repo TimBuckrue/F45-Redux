@@ -18,7 +18,7 @@ on your PC. They are H3VR's content, so do not share them.
 
 ## What you need
 
-- RETUBED 0.2.12 or newer.
+- [RETUBED 0.2.12 or newer](https://github.com/TimBuckrue/RETUBED).
 - H3VR (Hot Dogs, Horseshoes & Hand Grenades), installed from Steam.
 - About 1 GB of free disk space.
 
