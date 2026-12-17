@@ -6,7 +6,8 @@ day and **Spooky 45 Range** by night. Both appear in the Hub's sandbox panel nex
 It also adds H3VR's clay thrower, the **Thing Flinger**, to the Vendo in every sandbox level. It is in Tools and Toys,
 in the Friendly 45 folder.
 
-H3VR's six **flashlight attachments** are in the Vendo too, in Lasers and Lights. They snap to any Picatinny rail.
+H3VR's six **flashlight attachments** are in the Vendo too, in Lasers and Lights. They snap to any Picatinny rail. They
+go into pockets, quick belt slots, and inventory grids like the game's lasers.
 
 <p align="center">
   <img src="docs/media/friendly45-comparison.webp" alt="The Friendly 45 Range in H3VR and in this mod, compared" width="720">

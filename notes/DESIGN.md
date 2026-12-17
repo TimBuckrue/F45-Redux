@@ -2933,8 +2933,9 @@ What H3VR does (FistVR, read):
 - A mounted light grabbed directly holds the gun there, as every grab of an attached part does in H3VR2. In H3VR the hand
   holds only the interface.
 - The game's AI does not notice the light.
-- Not saved in vault scenes (chosen). A gun moved into the InVentO's or backpack's storage is saved and remade there, so
-  its light stays behind (unproven).
+- Not saved in vault scenes (chosen). A grid keeps the stored object itself (`GridStorage.Store` deactivates it), but a
+  grid that is saved and restored, as the InVentO's page when it is changed, remakes a gun without its light and a light
+  not at all (read from the code, unproven in a run).
 - In the mod's day level, where the sun's shadow falls, the beam is darkened with the rest of the picture, since the shadow
   pass multiplies the finished image. By night that pass is off.
 - The click sounds play at H3VR's volume. Audio.EffectsVolume, which is for the levels' breaking sounds, is not applied.
@@ -3060,6 +3061,102 @@ Flashlight and the KlashLight hold with their built-in hand poses, the other fou
 The held-light check now expects the light's own pose. Not proven until a run: the log line, the poses in the hand, and
 whether the grip-choice check (hand at the side takes the body, at the rim the rim) still passes with the owner's body
 and rim poses, since it places the hand from the pose in use.
+
+### In the player's storage (same 4.3.0)
+In the headset the owner found that the lights went into no pocket, quick belt slot, or inventory grid, and wants them
+stored as the game's lasers are. The game stores only an item with a `Storable`: the hand takes `HoldingStorable` from
+`Throwable.Storable`, a pocket asks `Storable.GetAllowPocket` and `GetPocketSize` (`Pocket.IsCompatible`), a grid
+`GetGridSize`, and the B press `CanSpawnLock` and `CanHarness`. All read `Storable.Def`, which `Storable.Awake` takes
+from the item's `SerializableObjectRoot`. The lights had no `Storable`, and have no `SerializableObjectRoot` on purpose.
+`src\LightStorage.cs` (`F45LightStorage`) now gives each light the player has one:
+- **Definition.** One stand-in ItemDef for all lights, never registered, no RefId, with a copy of every field of
+  Laser_Nstar's `ItemStorableDef` and the laser's private `_viewAxis` (`GetGridFlatAxis` reads `Def.Item.ViewAxis`).
+  `allowSpawnLock` is forced off. The laser's is off, so this changes nothing today, and it stays off if the game's ever
+  changes: the spawn lock hands out a copy made through a save, and a light saves as nothing. Made again after each
+  content initialization (`ContentLoadManager.InitializationComplete`) or when the laser's ItemDef changes.
+- **Def set after Awake.** `Def` has a private setter, and `Awake` sets it to null without a `SerializableObjectRoot`.
+  `F45LightKit.Build` adds the `Storable` while the light is still inactive and sets `Def` by reflection right after
+  activating it, and `F45Light.Start` sets it again. If setting fails the `Storable` is destroyed: a compound body reads
+  its children's `Def` without a null check (`Storable.CanSpawnLock`, `CanHarness`), so a gun with a bare one would throw.
+- **Pocket picture.** `Storable.PocketOrigin` places the picture a pocket draws (`ProxyRendererCreator`,
+  `usePocketOrigin`) and the item when it is taken out. The laser prefab's origin is read with its grab point, in the
+  laser's rail frame (`PocketInMount`). Each light gets it at the same share of its own body's bounds as the laser's sits
+  in the laser's bounds, turned as the laser's (the light's root is its rail frame). Until the laser's prefab is in, the
+  light's bounds center, unturned, then placed when it arrives.
+- **Switched on.** `Pocket.Internal_Store` and the grids deactivate the stored object, so a lit light goes dark in
+  storage and shines again with its setting when taken out. The game's `LaserAttachment` does the same: its
+  `laserEnabled` is kept and its `LineRenderer` stops with the object. A pocket's picture includes transparent renderers
+  (`ignoreTransparent: false`), which would have drawn the light's cone. The laser's beam is a `LineRenderer`, which the
+  picture never copies, so the LightParts object carries the game's `HideInProxyRenderer` and the cone is left out.
+  Grids and the wrist menu already leave transparent parts out.
+- **Mounted.** A gun carrying a light now asks the light's definition when it is holstered or spawn locked. It answers
+  as with the laser on it: it can be holstered, and it cannot be spawn locked (a child that refuses the lock refuses it
+  for the gun, `Storable.CanSpawnLock`). Before, a gun with a light could be spawn locked, and its copy came without the
+  light.
+- **Saves.** Unchanged. A pocket holding a light saves as empty (`Pocket.SaveState`: `SaveObjectState` finds no
+  `SerializableObjectRoot` and returns null, with the game's warning "Could not serialize because no serializable objects
+  were found!"), a grid cell with no contents, and `SaveSceneState` skips stored objects. A light stored when the level
+  is left is destroyed from `FLSceneManager.BeforeSceneExit` (after the fade and after the player's state is saved), and
+  its `Storable.OnDestroy` empties the pocket (`inStorage.Remove`). The first self-test run left one stored in the sling,
+  and the game crashed natively as the Hub was activated. The cause is not proven, so the light now goes the way a loose
+  light always went at a level change, a frame earlier, with the same result. Clear Everything keeps a light in one of the player's pockets or worn
+  slots, as the game's items (`CompoundBodyUtility.IsPlayerWearingOrHoldingObject`).
+- Icon models and the lights built for another plugin (`live` false) get no `Storable`.
+
+The note from the sibling project that described this was right on the cause, the steps, and the save paths. One
+detail was not: `Player.GetAllStoredItems` (about l.1772) does check `Def` for null; the unchecked reads are in
+`Storable.CanSpawnLock` and `CanHarness` only.
+
+Self-test (`-f45-autotest lights`, `src\AutotestLightStorage.cs`): the game's Laser_Nstar spawned as the control and its
+pocket origin compared with the one read from its prefab, then for each of the six lights: its definition against the
+laser's, no spawn lock, not a saved object, the origin within its bounds and turned as the laser's; switched on, held,
+let go, and stored in the player's pocket (the rifle sling), found there, dark, its picture without the cone and its
+center at the same share of its size as the laser's picture; a save of the player, of the light alone, and of the scene
+holding no saved object of `friendly45.retubed`; taken out by the hand by its grip, shining again; on the M4A1's rail, the gun's
+storage answers equal to the gun with the laser on it; the gun holstered with the light on, dark, saved as the gun
+only, taken out with the light still mounted and shining. A quick belt slot (a belt of the game's put into the player's
+belt slot, its pocket that takes the laser) and a storage grid (one of the level's, else a backpack of the game's) are
+tried when the content has them, and the log says which. In Spooky 45 Range the light is left in the pocket, and in the
+Hub the pocket is empty with no picture left. Only the headset can show the pocket pictures, the feel of storing and
+taking out, and a belt the player chose.
+
+First run (102 passed, 10 failed, then the native crash above). Both failures were in the test:
+- The rifle sling draws no picture that can be seen. `Pocket.CreateProxyRenderer` gives a pocket without
+  `scaleToFitInPocket` and with `showContents` off the target scale 0, so every picture, the laser's too, shrinks to under
+  a millimeter, and a share of a size near zero is noise. The cone was left out of every picture (`HideInProxyRenderer`
+  works: `ProxyRendererCreator.IsParentHidden` checks each renderer and its parents up to the root). Placement is now
+  compared only where the laser's picture is shown, and the quick belt check uses the belt the player already wears, with
+  the laser's picture there as its control.
+- The Tactical Flashlight, the light the hand stage held, was let go while it hovered the rail it had slid along, and the
+  game mounts a held attachment let go over a rail (`Attachment.Interactable_OnDrop`). The storage stage then stored the
+  light's own `Storable`, and `IStorage.ObjectStorage.StoreObject` stores a compound child's whole body, the gun. A player
+  cannot do that: a hand holding a mounted light holds the gun's compound body and stores its `Storable`, as with the
+  laser. The stage now takes such a light off first, and a new check runs the player's sequence: mounted, grabbed by its
+  grip, taken off into the hand, carried off the rail, let go over the pocket, saved, taken out.
+
+Second run (114 passed, 8 failed, no crash; the stored light was removed as the level was left). Both again in the test:
+- The guard took the Tactical Flashlight off the rail but left it lying on it. The pocket check then grabbed it there and
+  let it go, and the drop mounted it again. The new sequence check did not run at all: it took the gun's Rigidbody before
+  the guard, while the light made the gun a compound body, which has no Rigidbody of its own. Lights taken off are now
+  moved away from the rail, the gun's body is read after that, every light is moved off the rail after its gun check, and
+  each light's checks start with one named check that fails alone if the light is attached or part of a compound body.
+- In the worn belt's Pocket_Medium_L3 three lights' pictures sat turned 180 degrees about the pocket's up against the
+  laser's, and two 90 degrees (inside the old 0.1 limit by luck). All six lights have the same pocket origin turn,
+  (90, 180, 0) in the rail frame, as the laser's, so no model is mirrored. The pocket fits a picture by the cardinal
+  turn that fits best and, among equal ones, the one closest to how the item came in (`IStorage.FitIntoBox`), and each
+  light came in lying as it had fallen. The belt check now stores each light turned as the laser was stored, and also
+  compares the direction its beam points in the pocket's frame with the laser beam's (within 5 degrees).
+
+Third run (stalled after the laser controls until the runner's limit). The new sequence check read the gun's
+Rigidbody while the gun was loose, mounted the light (the gun then becomes a compound body and its own Rigidbody is
+destroyed, to be made again after a detach), and read `.position` from the destroyed one: a NullReferenceException in
+the stage's coroutine. A Unity coroutine that throws ends, and the run's coroutine waiting on it
+(`yield return StartCoroutine`) waits forever. The second run never reached that line, because there the gun's body was
+read while the light was still mounted, so it was null and the sequence check skipped itself. Now the gun is moved by
+its transform and its body as it is at that moment (`MoveGun`), and the stage, each of its parts, and each light's checks
+run through `Safe`, which turns an error into one failed check and goes on. Every wait in the stage ends by itself within
+30 s of real time, and `WaitGame` counts game time, so a pause from a focus loss only lengthens a wait (the self-test
+unpauses itself at once). The stage takes about 25 s of game time. Its limit is now 180 s.
 
 ## Revision 4.3: tree wind (tried and taken out)
 

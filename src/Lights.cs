@@ -22,8 +22,11 @@
 //   The light URP's own spot with H3VR's color, intensity, range, and angle. URP's cookies and additional-light
 //             shadows are off in the game's pipeline asset: the inner angle is fitted to H3VR's cookie instead, and the
 //             light casts no shadows.
+//   Storing   A Storable with the game laser's storage definition (src/LightStorage.cs): pockets, quick belt slots, and
+//             storage grids take it as they take Laser_Nstar. Its beam is dark while it is stored, as the laser's.
 //   Saving    No SerializableObjectRoot: vault saves skip it, and a gun saved with one attached loads without it, with
-//             or without the mod (AttachmentMount saves the index -1, which restores nothing).
+//             or without the mod (AttachmentMount saves the index -1, which restores nothing). A pocket, a slot, or a grid
+//             cell holding one saves as empty, so it is gone after a reload, as a loose one is.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -186,6 +189,8 @@ namespace F45Redux
         internal GrabPoint PoseSource;
         internal Pose PoseInMount;                 // the grab point in the laser's mount frame (inverse of its attach point)
         internal Bounds PoseItemBounds;            // the laser's renderers in its mount frame
+        internal Pose PocketInMount;               // the laser's Storable.PocketOrigin in its mount frame (LightStorage.cs)
+        internal bool HasPocketOrigin;
         internal int MountTriggerLayer = 8;        // the layer of the game's attachments' mount triggers
         internal int MetalRestored, HiddenGlows;
         // 4.3 fix: the rail's index click of the game's own laser (its AudioProfileAttachment's IndexClick, played by the
@@ -345,12 +350,19 @@ namespace F45Redux
                     }
                 }
                 PoseItemBounds = bb;
+                // the laser's pocket picture origin, in the same frame (F45LightStorage.Place)
+                var st = prefab.GetComponent<Storable>();
+                if (st != null && st.PocketOrigin != null)
+                {
+                    PocketInMount = new Pose(inv * (st.PocketOrigin.localPosition - apPose.position), inv * st.PocketOrigin.localRotation);
+                    HasPocketOrigin = true;
+                }
                 var trig = prefab.GetComponentsInChildren<Collider>(true).FirstOrDefault(c => c != null && c.isTrigger && c.gameObject != prefab);
                 if (trig != null) MountTriggerLayer = trig.gameObject.layer;
                 PoseSource = src;
                 PoseState = $"Laser_Nstar/{src.name} (pose {src.mainPose.name}); in the rail's frame at {F45Lights.Fmt(PoseInMount.position)}, laser body {bb.size.x * 1000f:0} x {bb.size.y * 1000f:0} x {bb.size.z * 1000f:0} mm; mount trigger layer {MountTriggerLayer}";
                 Plugin.Log.LogInfo("[F45] flashlights: hand pose borrowed: " + PoseState);
-                foreach (var l in waitingForPose) if (l != null) l.AddGrip(this);
+                foreach (var l in waitingForPose) if (l != null) { l.AddGrip(this); F45LightStorage.Place(this, l); }
                 waitingForPose.Clear();
             }
             catch (Exception e) { PoseState = "reading the laser's hand pose: " + e.Message; Plugin.Log.LogWarning("[F45] flashlights: " + PoseState); }
@@ -586,7 +598,10 @@ namespace F45Redux
             fl.Init(this, d, light, parts, att, inter, rb, live);
             // the hand pose, when the laser's prefab is in (now, or as soon as it is)
             if (PoseDone && PoseSource != null) fl.AddGrip(this, false);
+            // 4.3 fix: stored as the game's laser (LightStorage.cs), a light the player has only; its definition after Awake
+            if (live) F45LightStorage.Add(this, fl);
             go.SetActive(true);
+            if (live) F45LightStorage.Fit(fl);
             if (!PoseDone) WhenPose(fl);
             F45Lights.Built++;
             fl.Tris = tris;
@@ -630,6 +645,10 @@ namespace F45Redux
         internal bool LiveItem;
         internal int Tris, TogglesDone, LongPresses;
         internal string GripNote = "free hold (the laser's hand pose is not loaded)";
+        // 4.3 fix: in the player's storage as the game's laser (LightStorage.cs); null when it is not storable
+        internal Storable Storable;
+        internal ItemStorableDef StorableDef;
+        internal string StorageNote = "not storable (not a light the player has)", PocketNote = "none";
         internal InteractionHand LastHand;
         bool buttonHeld, firedSincePress;
         float buttonHeldTime;
@@ -647,6 +666,7 @@ namespace F45Redux
 
         void Start()
         {
+            F45LightStorage.Fit(this);       // in case it was switched on later than its Build
             if (Att != null)
             {
                 Att.RegisterAttachmentModifier(this);

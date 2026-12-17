@@ -169,6 +169,7 @@ namespace F45Redux
             F45SettingsPage.Install();
             Registration.Hook();
             VendoLights.Hook();
+            F45LightStorage.Hook();       // 4.3: the flashlights' storage definition, made again after each content initialization
             PoseFiles.LoadBuiltIn();      // 4.3: the built-in hand poses, one log line
             SceneManager.sceneLoaded += OnSceneLoaded;
             Log.LogInfo($"F45-Redux {Version} is on. Converted levels: {CacheDir} ({Manifest.total_bytes / 1048576} MB, extractor {Manifest.extractor}, made {Manifest.created}).");

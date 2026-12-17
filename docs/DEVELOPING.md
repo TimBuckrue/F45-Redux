@@ -10,7 +10,7 @@ Paths below are relative to this repository unless they start with `<RETUBED>`, 
 | `src\*.cs` | The BepInEx 5 plugin. |
 | `src\FirstRun.cs`, `src\CacheStore.cs`, `src\ProgressRelay.cs` | The first start. It finds the cache, runs the extractor, and relays its progress. |
 | `src\Rename.cs` | What carries over from the mod's old name, Friendly 45 Range. |
-| `src\Lights.cs`, `src\VendoLights.cs`, `tools\f45x\lights.py` | H3VR's flashlights in the Vendo (4.3). |
+| `src\Lights.cs`, `src\VendoLights.cs`, `src\LightStorage.cs`, `tools\f45x\lights.py` | H3VR's flashlights in the Vendo and in the player's storage (4.3). |
 | `src\Autotest*.cs` | The self-test and the benchmark. The release build leaves them out. |
 | `tools\extract_f45.py`, `tools\f45x\` | The extractor. It runs on RETUBED's own Python. |
 | `tools\build.py` | Compiles the plugin with RETUBED's compiler. |
@@ -177,8 +177,11 @@ to the Hub, checks that nothing of it is left, and quits.
 `-f45-autotest lights` tests H3VR's flashlights in the Vendo, and the trees' wind mask kept in the cache. It checks the
 Vendo's list in the Hub, loads the game's own
 Indoor Range, draws the six icons, spawns each light through the Vendo, switches it on and off, attaches it to a rail of
-a spawned M4A1 and detaches it, holds one in a hand, clears them, then spawns one in Spooky 45 Range and photographs
-its beam. It returns to the Hub, checks that nothing of them is left, and quits.
+a spawned M4A1 and detaches it, and holds one in a hand. It then compares each light's storage with the game's laser
+Laser_Nstar, stores each one switched on in one of the player's pockets, saves while it is stored, and takes it out by
+hand. It tries a quick belt slot and a storage grid when the game's content has a belt or a backpack for them, and
+holsters the M4A1 with each light on it. It clears them, then spawns one in Spooky 45 Range, photographs its beam, and
+leaves it in a pocket. It returns to the Hub, checks that nothing of them is left, and quits.
 
 `-f45-bench` with `-f45-autotest day` or `night` runs only the benchmark. It draws two eye views at a headset's
 resolution from fixed spots and writes `F45_<level>_bench.csv` and `.json` beside the pictures. `-f45-bench-also` runs

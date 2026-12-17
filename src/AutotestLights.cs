@@ -3,8 +3,9 @@
 // lasers; in the game's own Indoor Range, their icons, each one spawned through the Vendo's own ItemSpawner.SpawnItem,
 // switched on and off by H3VR's rule (the Light's state and values against H3VR's stored ones, the click sounds), the
 // long press, attached to a rail of a game's M4A1 by the game's own Attachment.TryAttach and detached again, held in a
-// hand with the borrowed pose, and removed by Clear Everything; then in this mod's night level, one spawned there and
-// its beam on the ground; and after the return to the Hub, that nothing of them is left. Waits are in game time with
+// hand with the borrowed pose, in the player's storage as the game's laser (AutotestLightStorage.cs), and removed by
+// Clear Everything; then in this mod's night level, one spawned there, its beam on the ground, and left in a pocket; and
+// after the return to the Hub, that nothing of them is left. Waits are in game time with
 // real-time limits, as in the other stages.
 using System;
 using System.Collections;
@@ -417,6 +418,9 @@ namespace F45Redux
             }
             else Check("held in the hand by its grab point with the game laser's hand pose", false, hold == null ? "no light has a grab point (" + (F45LightKit.Current?.PoseState ?? "no kit") + ")" : "no hand");
 
+            // ---- 4.3 fix: in the player's storage as the game's laser (AutotestLightStorage.cs)
+            yield return StartCoroutine(Safe(LightsStorage(lights, gun, mount), "the flashlights in the player's storage"));
+
             // ---- the wrist menu's Clear Everything removes them, as the game's items
             Stage("Clear Everything", 30f);
             try { Items.ClearUnequippedItems(); } catch (Exception e) { Log("Items.ClearUnequippedItems: " + e.Message); }
@@ -424,6 +428,8 @@ namespace F45Redux
             Check("the wrist menu's Clear Everything removes them", lights.All(x => x == null) && F45Lights.Live.Count(x => x != null) == 0, $"{VendoLights.Cleared} removed, {F45Lights.Live.Count(x => x != null)} left");
 
             // ---- this mod's night level: one spawned there, its beam on the ground
+            string storedAtExit = null;
+            int exitRemoved = F45LightStorage.ExitRemoved;
             var night = ExternalReference<SceneDef>.Create(Registration.RefIdOf("night")).GetAsset();
             if (night != null)
             {
@@ -503,6 +509,16 @@ namespace F45Redux
                               $"{sat} of {win} pixels pure white around the head (pass: under 1 %); picture F45_night_flashlight_head");
                         Check("in Spooky 45 Range it spawns and its beam lights the ground", fl.IsOn && F45LightKit.Current != null && F45LightKit.Current.gameObject.scene == b.gameObject.scene && ground && onv >= 0 && onv - off >= 4.0,
                               $"on {fl.IsOn}; the beam meets {(ground ? hit.collider.name + $" {hit.distance:F1} m away" : "nothing within 30 m")}; ground in the beam {off:F1} -> {onv:F1} /255 (pass: 4 or more brighter); pictures F45_night_flashlight_off/_on");
+                        // 4.3 fix: left in one of the player's pockets when the level is left (checked in the Hub)
+                        var sling = Singleton<Player>.I != null ? Singleton<Player>.I.pockets.rifleSling : null;
+                        if (fl.Storable != null && sling != null && !sling.Occupied && sling.CanStore(fl.Storable))
+                        {
+                            if (fl.RB != null) fl.RB.isKinematic = false;
+                            try { sling.Store(fl.Storable, false, false, true); } catch (Exception e) { Log("Store before leaving: " + e.Message); }
+                            yield return null;
+                            storedAtExit = fl.Storable.IsInStorage ? $"{fl.Def.name} in {sling.name}, shining {fl.IsOn}" : null;
+                        }
+                        Log("stored when the level is left: " + (storedAtExit ?? "nothing (no pocket took it)"));
                     }
                     else Check("in Spooky 45 Range it spawns and its beam lights the ground", false, "no light spawned (" + VendoLights.LastError + ")");
                 }
@@ -521,6 +537,13 @@ namespace F45Redux
             int alive = kitCreated.Count(o => o != null);
             Check("nothing of the flashlights left after the scene change", left.Length == 0 && kits.Length == 0 && F45LightKit.Current == null && alive == 0 && F45Lights.Live.Count(x => x != null) == 0,
                   $"{left.Length} lights, {kits.Length} kits, {alive} of {kitCreated.Count} created assets alive");
+            {
+                var p = Singleton<Player>.I;
+                var sling = p != null ? p.pockets.rifleSling : null;
+                var proxy = sling != null ? ProxyField?.GetValue(sling) as GameObject : null;
+                Check("a light stored when the level is left is removed as the game fades out, the pocket empty, no picture left", storedAtExit != null && F45LightStorage.ExitRemoved > exitRemoved && sling != null && !sling.Occupied && proxy == null && left.Length == 0,
+                      $"stored before leaving: {storedAtExit ?? "nothing"}; removed as the level was left: {F45LightStorage.ExitRemoved - exitRemoved}; in the Hub the pocket {(sling == null ? "missing" : sling.Occupied ? "holds " + (sling.GetMainStored() != null ? sling.GetMainStored().name : "a lost object") : "is empty")}, picture {(proxy == null ? "none" : proxy.name)}");
+            }
             Check("still listed in the Vendo", VendoLights.Defs.Values.All(d => ItemDb.GetAllItems().Contains(d)), $"{ItemDb.GetAllItems().Count} items");
             Summary();
             finished = true;
