@@ -13,7 +13,7 @@ go into pockets, quick belt slots, and inventory grids like the game's lasers.
   <img src="docs/media/f45redux-reveal.webp" alt="The range by day with clay pots, the Vendo, a flashlight, and the Thing Flinger, then by night" width="720">
 </p>
 
-The mod contains no H3VR or H3VR2 content. It builds the levels from your own copy of H3VR. The converted levels stay
+The mod contains no H3VR or H3VR2 content. **It builds the levels from your own copy of H3VR**. The converted levels stay
 on your PC. They are H3VR's content, so do not share them.
 
 ## Download
