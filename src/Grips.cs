@@ -1157,24 +1157,30 @@ namespace F45Redux
 
         void OnDestroy()
         {
-            // the borrowed prefabs go back to the content system with the level
-            int n = 0;
-            foreach (var bw in borrows.Values)
-            {
-                try
-                {
-                    if (bw.Handle == null && bw.Req != null)
-                    {
-                        if (!bw.Req.Completed) bw.Req.WaitForCompletionSynchronously();
-                        bw.Handle = bw.Req.Handle;
-                    }
-                    if (bw.Handle != null) { bw.Handle.Release(); bw.Handle = null; n++; }
-                }
-                catch (Exception e) { Plugin.Log.LogWarning("[F45] grips: releasing " + bw.Item + ": " + e.Message); }
-            }
+            // the borrowed prefabs go back to the content system with the level. 4.3: when the level's assets go
+            // (src\Teardown.cs), not in the middle of the scene's teardown: the last handle of an item unloads its bundle
+            // (AssetBundle.Unload(true)) at once, its materials and textures with it
+            var list = new List<GripBorrow>(borrows.Values);
             borrows.Clear();
             if (Current == this) Current = null;
-            Plugin.Log.LogInfo($"[F45] grips: {n} borrowed item prefab(s) released");
+            F45Teardown.Dispose(null, (_, when) =>
+            {
+                int n = 0;
+                foreach (var bw in list)
+                {
+                    try
+                    {
+                        if (bw.Handle == null && bw.Req != null)
+                        {
+                            if (!bw.Req.Completed) bw.Req.WaitForCompletionSynchronously();
+                            bw.Handle = bw.Req.Handle;
+                        }
+                        if (bw.Handle != null) { bw.Handle.Release(); bw.Handle = null; n++; }
+                    }
+                    catch (Exception e) { Plugin.Log.LogWarning("[F45] grips: releasing " + bw.Item + ": " + e.Message); }
+                }
+                return $"grips: {n} borrowed item prefab(s) released {when}";
+            });
         }
     }
 }

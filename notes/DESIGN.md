@@ -2792,7 +2792,8 @@ place, so a held pot changes on the next frame (GrabPoint.UpdateBlendedPose copi
 checked by write time 4 times a second, from F45Grips.Update, so only in the mod's levels. A bad file gives one warning
 and changes nothing; a removed file brings the computed pose back. The computed pose stays the fallback, and the glove
 fit (PotBodyGrip.Fit) keeps using it (Result.Computed), so the grab points do not move when a file changes and a file's
-hold is relative to them as placed. `-f45-dump-poses` writes the computed poses to `poses\builtin`. `PoseFiles` is
+hold is relative to them as placed. (Changed in 4.3.0 after the self-test: the fit measures the pose in use, see "The
+glove fit measured the wrong pose".) `-f45-dump-poses` writes the computed poses to `poses\builtin`. `PoseFiles` is
 public (Folder, FileFor, Subjects, Counterpart: R k <-> L k) for other plugins to read. The frames: copy k of a hand
 is copy 0 turned about the pot's axis (position and rotation), so a hold means the same on all 16 points of that hand
 and no conversion by `madeFor.grabPoint` is needed; R k and L k have the same rotation and mirror-image positions
@@ -3060,7 +3061,23 @@ file. `-f45-dump-poses` now writes each name's pose without a file (built in, el
 Flashlight and the KlashLight hold with their built-in hand poses, the other four with the game laser's" (lights run).
 The held-light check now expects the light's own pose. Not proven until a run: the log line, the poses in the hand, and
 whether the grip-choice check (hand at the side takes the body, at the rim the rim) still passes with the owner's body
-and rim poses, since it places the hand from the pose in use.
+and rim poses, since it places the hand from the pose in use. (Changed in the same 4.3.0, next paragraph: the fit now
+measures the pose in use.)
+
+**The glove fit measured the wrong pose (found by the self-test once its hands were real).** The grip stage's checks read
+the glove between the game's Update and LateUpdate. Until the hands were fixed (`src\AutotestGrips.cs`: the game's
+`HandTrackingDriver` put the controllers back at the device's empty pose every Update), the glove sat 1.48 m from the
+pot at that moment, and "the drawn hand on a side grip stays out of the pot" read 0.0 mm ("nearest bone none"), a
+false pass. With the hands placed, it read the small pot 3.9 mm (right: little proximal, inside the inner wall; left:
+little distal, inside the outer wall) and the large pot 6.2 mm (right: little intermediate; left: little proximal;
+inside the inner wall), against 3 mm. `PotBodyGrip.Fit` posed the glove with `Result.Computed` and moved the grips 10 mm
+out ("deepest now 1.0 mm" and "0.4 mm"), while the hand drawn was the built-in pose. The fit now poses the glove with
+the pose in use (`Result.Asset`: a config file's, else the built-in, else the computed), so the grips move until that
+hand's skin is at most 1 mm in the clay. This moves the owner's posed hand out from the wall by however much more the
+built-in pose needs than the computed one (the log line "moved N mm out" says how far; it was 10 before). The
+alternative, keeping the hand where it was posed, is a change to the built-in files' little finger (proximal and
+intermediate flexed away from the wall), for the owner to make with the pose tool. The fit still runs once per glove,
+so a pose file changed while the level is up does not move the grips until the next level or glove.
 
 ### In the player's storage (same 4.3.0)
 In the headset the owner found that the lights went into no pocket, quick belt slot, or inventory grid, and wants them

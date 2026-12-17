@@ -623,21 +623,39 @@ namespace F45Redux
             return fl;
         }
 
-        void OnDestroy()
+        /// <summary>4.3, the developer build's "leaving" switch (src\Teardown.cs): every asset made so far, now</summary>
+        internal int DestroyAssetsNow()
         {
-            foreach (var o in Created) if (o != null) Destroy(o);
+            int n = F45Teardown.DestroyNow(Created);
             Created.Clear();
             glows.Clear();
-            try
+            return n;
+        }
+
+        void OnDestroy()
+        {
+            // 4.3: the assets, and then the laser's prefab, go a few frames after the next scene has loaded
+            // (src\Teardown.cs): the last handle of the laser unloads its bundle (AssetBundle.Unload(true)) at once
+            var req = poseReq;
+            var handle = poseHandle;
+            poseReq = null;
+            poseHandle = null;
+            F45Teardown.Dispose(Created, (n, when) =>
             {
-                if (poseHandle == null && poseReq != null)
+                try
                 {
-                    if (!poseReq.Completed) poseReq.WaitForCompletionSynchronously();
-                    poseHandle = poseReq.Handle;
+                    if (handle == null && req != null)
+                    {
+                        if (!req.Completed) req.WaitForCompletionSynchronously();
+                        handle = req.Handle;
+                    }
+                    if (handle != null) handle.Release();
                 }
-                if (poseHandle != null) { poseHandle.Release(); poseHandle = null; }
-            }
-            catch (Exception e) { Plugin.Log.LogWarning("[F45] flashlights: releasing the laser's prefab: " + e.Message); }
+                catch (Exception e) { Plugin.Log.LogWarning("[F45] flashlights: releasing the laser's prefab: " + e.Message); }
+                return $"flashlights: {n} created assets destroyed {when}{(handle != null ? ", the laser's prefab released" : "")}";
+            });
+            Created.Clear();
+            glows.Clear();
             if (Current == this) Current = null;
         }
     }

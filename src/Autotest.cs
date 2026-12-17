@@ -8,6 +8,9 @@
 //   -f45-autotest lights            4.3: H3VR's flashlights in the Vendo, spawned, switched, attached to a gun, and held
 //                                   in the game's own Indoor Range, one in Spooky 45 Range, then the Hub, and quit
 //                                   (AutotestLights.cs)
+//   -f45-autotest loop              4.3: a level and the Hub, over and over in one start, each step of each cycle
+//                                   logged with its number and the time, for the crash on leaving a level, then quit
+//                                   (AutotestLoop.cs)
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -45,7 +48,7 @@ namespace F45Redux
             var a = Environment.GetCommandLineArgs();
             if (Array.IndexOf(a, "-f45-autotest") < 0) return;
             _variant = (Arg("-f45-autotest") ?? "day").ToLowerInvariant();
-            if (_variant != "day" && _variant != "night" && _variant != "indoor" && _variant != "flinger" && _variant != "lights") _variant = "day";
+            if (_variant != "day" && _variant != "night" && _variant != "indoor" && _variant != "flinger" && _variant != "lights" && _variant != "loop") _variant = "day";
             _out = Arg("-f45-autotest-out") ?? Path.Combine(Paths.BepInExRootPath, "f45_autotest");
             _return = Array.IndexOf(a, "-f45-autotest-return") >= 0;
             ReadBenchArgs();
@@ -123,6 +126,7 @@ namespace F45Redux
                             lines.Add($"watchdog: no frame for 120 s during stage '{stage}'; {pass} passed, {fail} failed so far");
                             File.WriteAllLines(Path.Combine(_out, $"F45_{_variant}_autotest.txt"), lines);
                             Plugin.Log.LogError("[F45] watchdog: no frame for 120 s during stage '" + stage + "'; exiting");
+                            FlushLogs();
                         }
                         catch (Exception) { }
                         System.Environment.Exit(4);
@@ -218,6 +222,12 @@ namespace F45Redux
             if (_variant == "lights")
             {
                 yield return StartCoroutine(LightsRun(all));
+                yield break;
+            }
+            // ---- 4.3: a level and the Hub, over and over, for the crash on leaving a level (AutotestLoop.cs)
+            if (_variant == "loop")
+            {
+                yield return StartCoroutine(LoopRun(all));
                 yield break;
             }
 
@@ -820,8 +830,20 @@ namespace F45Redux
                 yield return new WaitForSecondsRealtime(0.6f);
                 int loose = head.Shards.Count(x => x != null && x.activeInHierarchy && x.GetComponent<Rigidbody>() != null && !x.GetComponent<Rigidbody>().isKinematic);
                 bool coreOff = head.Core.All(g => g == null || !g.activeSelf);
+                // 4.3: a piece that is not loose is named with its state, so a failure says which piece and why (one night
+                // run read 4 of 5 with no more to go on)
+                var notLoose = head.Shards.Where(x => !(x != null && x.activeInHierarchy && x.GetComponent<Rigidbody>() != null && !x.GetComponent<Rigidbody>().isKinematic))
+                    .Select(x =>
+                    {
+                        if (x == null) return "a piece destroyed";
+                        var rb = x.GetComponent<Rigidbody>();
+                        var sh = x.GetComponent<F45Shatter>();
+                        return $"{x.name}: active {x.activeSelf} (in hierarchy {x.activeInHierarchy}, parent {(x.transform.parent != null ? x.transform.parent.name : "none")}), " +
+                               $"{(rb == null ? "no rigidbody" : $"kinematic {rb.isKinematic}, asleep {rb.IsSleeping()}")}, at {x.transform.position}{(sh != null ? $", itself shattered {sh.Shattered} ({sh.LastCollision ?? "no damaging collision"})" : "")}";
+                    }).ToList();
                 Check("a standee's part breaks off when shot (game hit call)", head.Shattered && coreOff && loose == head.Shards.Count && loose > 0 && standee != null && standee.isKinematic && Vector3.Distance(before, standee.position) < 0.01f,
-                      $"{head.Info.node}: shattered {head.Shattered}, part mesh off {coreOff}, {loose} of {head.Shards.Count} pieces loose, standee kinematic {standee?.isKinematic} and still (moved {(standee != null ? Vector3.Distance(before, standee.position) : -1):F3} m)");
+                      $"{head.Info.node}: shattered {head.Shattered}, part mesh off {coreOff}, {loose} of {head.Shards.Count} pieces loose, standee kinematic {standee?.isKinematic} and still (moved {(standee != null ? Vector3.Distance(before, standee.position) : -1):F3} m)" +
+                      (notLoose.Count > 0 ? "; not loose: " + string.Join("; ", notLoose) : ""));
             }
             else Check("a standee's part breaks off when shot (game hit call)", false, "no standee part");
             // pots dropped from a height (H3VR: impact speed (max 10) x the other mass (5 for the ground) - 20, x 40, against 1000; with the pot's drag 0.45 that needs a fall of about 5.7 m)
@@ -1252,6 +1274,19 @@ namespace F45Redux
         {
             Plugin.Log.LogMessage($"[F45] autotest: {pass} passed, {fail} failed");
             try { File.WriteAllLines(Path.Combine(_out, $"F45_{_variant}_autotest.txt"), lines); } catch (Exception) { }
+            FlushLogs();
+        }
+
+        /// <summary>4.3: BepInEx's disk log writes on a timer (every 2 s by default), and a quit right after the last line
+        /// can leave it unwritten: written out now, so the summary line is in LogOutput.log when the game ends</summary>
+        static void FlushLogs()
+        {
+            try
+            {
+                foreach (var l in BepInEx.Logging.Logger.Listeners)
+                    if (l is BepInEx.Logging.DiskLogListener d) d.LogWriter?.Flush();
+            }
+            catch (Exception) { }
         }
     }
 }

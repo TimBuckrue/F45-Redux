@@ -1,7 +1,8 @@
 // Builds Friendly 45 inside the borrowed scene (Sandbox_IndoorRange) once it has loaded: strips the Indoor Range's own
 // geometry, lights and fixtures, then creates the level from the cache, places the Vendo and the player, and sets the
-// sky, fog and lighting. Everything it creates is in the scene (destroyed with it) or tracked and destroyed when the
-// scene goes; global state (RenderSettings, light probes) is restored before the next scene.
+// sky, fog and lighting. Everything it creates is in the scene (destroyed with it) or tracked and destroyed a few frames
+// after the next scene has loaded. The game's global state (projectile bounds, render passes) goes back before the next
+// scene; the borrowed scene's lighting is left to the next scene (src\Teardown.cs, 4.3).
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -83,7 +84,29 @@ namespace F45Redux
             FLSceneManager.BeforeSceneExit -= OnBeforeSceneExit;
             RestoreProjectileBounds();
             ReleaseGraphics();
-            EnvState.Restore();
+            RestoreLightingAtLeave();
+            if (F45Teardown.DestroyMode == F45Teardown.DestroyAt.Leaving) DestroyAtLeaving();
+        }
+
+        /// <summary>4.3: the borrowed scene's lighting is left to the next scene (src\Teardown.cs), except with the
+        /// developer build's leave switches</summary>
+        void RestoreLightingAtLeave()
+        {
+            if (F45Teardown.RestoreMode == F45Teardown.Restore.Leave) EnvState.Restore(true);
+            else if (F45Teardown.RestoreMode == F45Teardown.Restore.LeaveNoProbes) EnvState.Restore(false);
+        }
+
+        int destroyedAtLeaving;
+
+        /// <summary>4.3, the "leaving" switch: the level goes dark first (nothing draws its assets any more), then its
+        /// created assets and those of the flashlights' kit in this scene are destroyed</summary>
+        void DestroyAtLeaving()
+        {
+            try { gameObject.SetActive(false); } catch (Exception) { }
+            destroyedAtLeaving = F45Teardown.DestroyNow(Created);
+            Created.Clear();
+            var kit = F45LightKit.Current;
+            if (kit != null && kit.gameObject.scene == gameObject.scene) kit.DestroyAssetsNow();
         }
 
         // 3.1: the shadow / AO passes and their textures, and the H3VR post-processing volume, exist only in the level
@@ -97,25 +120,38 @@ namespace F45Redux
         {
             if (KitMode)
             {
-                // 4.2: the Thing Flinger's kit in one of the game's own sandbox levels: it changed nothing of the scene
-                foreach (var o in Created)
-                    if (o != null) Destroy(o);
+                // 4.2: the Thing Flinger's kit in one of the game's own sandbox levels: it changed nothing of the scene.
+                // 4.3: its assets go as src\Teardown.cs says
                 Stats.DestroyedAssets = Created.Count;
                 if (Kit == this) Kit = null;
-                Plugin.Log.LogInfo($"[F45] Thing Flinger: left the level; {Created.Count} created assets destroyed");
+                F45Teardown.Dispose(Created, (n, when) => $"Thing Flinger: left the level; {n} created assets destroyed {when}");
+                Created.Clear();
                 return;
             }
             FLSceneManager.BeforeSceneExit -= OnBeforeSceneExit;
             RestoreProjectileBounds();
             ReleaseGraphics();
-            EnvState.Restore();
-            foreach (var o in Created)
-                if (o != null) Destroy(o);
-            GameShaders.Release(skyBundle);
-            Stats.DestroyedAssets = Created.Count;
+            RestoreLightingAtLeave();       // only when BeforeSceneExit never came (EnvState.Restored)
+            Stats.DestroyedAssets = Created.Count + destroyedAtLeaving;
             if (Current == this) Current = null;
             CacheFiles.Release();
-            Plugin.Log.LogInfo($"[F45] {Variant}: level unloaded; {Created.Count} created assets destroyed, lighting restored");
+            // 4.3: the created assets go a few frames after the next scene has loaded, then the sky shader's bundle when it
+            // is released at all (src\Teardown.cs)
+            var env = EnvState;
+            var sky = skyBundle;
+            string variant = Variant;
+            int early = destroyedAtLeaving;
+            if (F45Teardown.KeepSkyBundle) GameShaders.KeepForSession(sky);
+            F45Teardown.Dispose(Created, (n, when) =>
+            {
+                if (!F45Teardown.KeepSkyBundle) GameShaders.Release(sky);
+                string light = !env.Saved ? "not saved"
+                    : env.Restored ? "restored"
+                    : F45Teardown.RestoreMode == F45Teardown.Restore.After ? env.RestoreProbesAfter()
+                    : "left to the next scene";
+                return $"{variant}: level unloaded; {n + early} created assets destroyed {(early > 0 ? "at leaving" : when)}, lighting {light}";
+            });
+            Created.Clear();
         }
 
         internal T TrackObject<T>(T o) where T : UnityEngine.Object => Track(o);

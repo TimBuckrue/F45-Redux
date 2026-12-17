@@ -6,7 +6,9 @@
 //   - URP: main light per pixel, no main-light shadows, additional lights per pixel (Forward+): an unshadowed sun and
 //     the night's spot light work; realtime shadows do not.
 //   - The borrowed scene's light probes hold the Indoor Range's baked lighting; they are overwritten with the level's
-//     ambient (and put back on exit) so guns, hands, Sosigs and the Vendo are lit like the level.
+//     ambient so guns, hands, Sosigs and the Vendo are lit like the level. 4.3: they go with the scene's bundle, which
+//     the game unloads as soon as the next scene has loaded; put back only if they are still loaded then
+//     (src\Teardown.cs).
 using System;
 using System.Collections.Generic;
 using Footlong;
@@ -37,7 +39,9 @@ namespace F45Redux
             Saved = true;
         }
 
-        internal void Restore()
+        /// <summary>everything saved, into the scene's RenderSettings and (with probes) its LightProbes asset. 4.3: only
+        /// with the developer build's leave switches (src\Teardown.cs)</summary>
+        internal void Restore(bool withProbes = true)
         {
             if (!Saved || Restored) return;
             Restored = true;
@@ -47,10 +51,27 @@ namespace F45Redux
             RenderSettings.ambientGroundColor = ambGround; RenderSettings.ambientIntensity = ambIntensity; RenderSettings.ambientProbe = ambProbe;
             RenderSettings.skybox = skybox; RenderSettings.defaultReflectionMode = reflMode; RenderSettings.customReflectionTexture = reflTex;
             RenderSettings.reflectionIntensity = reflIntensity; RenderSettings.reflectionBounces = reflBounces; RenderSettings.sun = sun;
-            if (probes != null && probeSH != null)
+            if (withProbes && probes != null && probeSH != null)
             {
                 try { probes.bakedProbes = probeSH; } catch (Exception) { }
             }
+        }
+
+        /// <summary>4.3: after the borrowed scene unloaded. Its RenderSettings went with it, so only its LightProbes asset
+        /// can still be there, and only when something kept the scene's bundle loaded: then the saved probes go back into
+        /// it, so the next visit to the game's Indoor Range does not start with the level's. Says what happened</summary>
+        internal string RestoreProbesAfter()
+        {
+            if (!Saved) return "not saved";
+            Restored = true;
+            if (ReferenceEquals(probes, null) || probeSH == null) return "left to the next scene (the borrowed scene had no light probes)";
+            if (probes == null) return "left to the next scene (its light probes were unloaded with it)";
+            try
+            {
+                probes.bakedProbes = probeSH;
+                return "left to the next scene, its light probes put back after the unload (they were still loaded)";
+            }
+            catch (Exception e) { return "left to the next scene (its light probes, still loaded, could not be put back: " + e.Message + ")"; }
         }
     }
 

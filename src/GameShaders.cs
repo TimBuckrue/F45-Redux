@@ -5,7 +5,8 @@
 //      98d29ba2a50cca248bc92115c95c6f97 in the converted footlong.base);
 //   3. Skybox/Cubemap: the small content bundle that holds the game's "BlackSky" material and the shader
 //      (footlong.base_dedup_5ff319d1, 20 KB, no dependencies), loaded through the content system's own LoadBundle so
-//      its reference count stays right, and released when the level goes.
+//      its reference count stays right. 4.3: kept for the session instead of released when the level goes
+//      (src\Teardown.cs).
 using System;
 using System.Collections;
 using System.Reflection;
@@ -72,8 +73,13 @@ namespace F45Redux
                     if (!bundles.Contains(name)) continue;
                     var data = bundles[name];
                     load.Invoke(null, new[] { data });
-                    inc.Invoke(null, new[] { data });
-                    held = new Held { Data = data };
+                    // 4.3: a bundle kept for the session is counted once: Unity may have unloaded the unused shader
+                    // object from it since, and loading it again from the same bundle needs no new count
+                    if (session == null || !ReferenceEquals(session.Data, data))
+                    {
+                        inc.Invoke(null, new[] { data });
+                        held = new Held { Data = data };
+                    }
                     var ab = data.GetType().GetField("LoadedBundle", Any).GetValue(data) as AssetBundle;
                     if (ab == null) continue;
                     foreach (var m in ab.LoadAllAssets<Material>())
@@ -82,6 +88,17 @@ namespace F45Redux
             }
             catch (Exception e) { Plugin.Log.LogWarning("[F45] loading the game's Skybox/Cubemap shader: " + e.Message); }
             return null;
+        }
+
+        static Held session;
+
+        /// <summary>4.3: the level's hold on the sky shader's bundle is never released, so the bundle is not unloaded
+        /// (AssetBundle.Unload(true)) while the level comes down (src\Teardown.cs). One hold for the session</summary>
+        internal static void KeepForSession(Held held)
+        {
+            if (held?.Data == null) return;
+            if (session == null || session.Data == null) session = held;
+            else if (!ReferenceEquals(session.Data, held.Data)) session = held;      // the content system was initialized again
         }
 
         internal static void Release(Held held)

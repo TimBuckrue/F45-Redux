@@ -5,6 +5,10 @@
 // as the Vendo spawns), then every prop is measured the same way. On a desktop run without a headset the game's hands
 // may be inactive (HandAnimator.Start not run: the palm frame is (0,0,0,0); InteractionHand.Update not run: no ease-in);
 // the test then switches them on for these checks, as a headset session has them, and restores them afterwards (2.9.1).
+// 4.3: from 2.9.2 to 4.3 the desktop measurement never worked: the game's HandTrackingDriver put the controllers back at
+// the device's empty pose in every Update, so the item was held where the test put the hand and the palm was read at the
+// rest pose (1.48 m and 60 degrees off, the game's own items too). The driver is now off for the checks, each palm must
+// be within 10 mm of where the test put it, and a measurement from a palm elsewhere does not count.
 // The settings file is edited on a copy in the self-test's output folder (the player's own file is never touched).
 using System;
 using System.Collections;
@@ -90,15 +94,20 @@ namespace F45Redux
         {
             public bool Held, OurPoint, PoseShown, Broken;
             public float Dist = float.MaxValue, Angle = float.MaxValue, Seconds, PalmNorm, HoldNorm, EaseIn, SinceHold = float.MaxValue;
+            /// <summary>4.3: how far the holding hand's palm was from where the test put it when measured (-1: not known)</summary>
+            public float PalmOff = -1f;
             public string Point = "none", Pose = "none", Error, Placed = "";
             public string Collision = "";
             static bool Unit(float n) => Mathf.Abs(n - 1f) < 0.01f;
-            /// <summary>held by its own grab point with its pose, and the frames are real (no tolerance on the numbers)</summary>
-            public bool Valid => Error == null && Held && OurPoint && PoseShown && Unit(PalmNorm) && Unit(HoldNorm);
+            /// <summary>held by its own grab point with its pose, the frames are real, and the hand was where the test put it
+            /// (no tolerance on the numbers)</summary>
+            public bool Valid => Error == null && Held && OurPoint && PoseShown && Unit(PalmNorm) && Unit(HoldNorm) && PalmOff >= 0f && PalmOff <= HandPlacedM;
             public bool Within(float dist, float angle) => Valid && Dist <= dist && Angle <= angle;
             public override string ToString() => Error ?? $"held {Held}{(Broken ? " (it broke)" : "")}, grab point {Point} (the item's own: {OurPoint}), pose on the hand {Pose} (shown: {PoseShown}), " +
                 $"palm {Dist * 1000f:0.0} mm and {Angle:0.0} degrees from the grab point's hold pose after {Seconds:0.00} s; quaternion lengths: the hand's palm frame {PalmNorm:0.###}, the hold pose {HoldNorm:0.###}" +
-                (Unit(PalmNorm) ? "" : " (the hand has no palm frame: HandAnimator.Start has not run)") + $"; ease-in {EaseIn:0.###}, the hand's hold update ran {SinceHold < 0.5f}{Placed}{Collision}";
+                (Unit(PalmNorm) ? "" : " (the hand has no palm frame: HandAnimator.Start has not run)") +
+                (PalmOff < 0f ? "; the hand's place not known" : $"; the palm {PalmOff * 1000f:0.0} mm from where the test put the hand{(PalmOff <= HandPlacedM ? "" : " (MOVED: not a measurement)")}") +
+                $"; ease-in {EaseIn:0.###}, the hand's hold update ran {SinceHold < 0.5f}{Placed}{Collision}";
         }
 
         static float Norm(Quaternion q) => Mathf.Sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
@@ -123,9 +132,15 @@ namespace F45Redux
             m.PalmNorm = Norm(palmRot); m.HoldNorm = Norm(hp.rotation);
             var ep = gp.transform.TransformPoint(hp.position);
             var er = gp.transform.rotation * hp.rotation;
-            m.Dist = Vector3.Distance(ep, hand.animator.GetUnanimatedPalmPosition());
+            var palm = hand.animator.GetUnanimatedPalmPosition();
+            m.Dist = Vector3.Distance(ep, palm);
             m.Angle = Quaternion.Angle(er, palmRot);
+            // 4.3: read from the hand that holds the item, where the test put it: a palm elsewhere is no measurement
+            m.PalmOff = placedPalms != null && placedPalms.TryGetValue(hand, out var at) ? Vector3.Distance(palm, at) : -1f;
         }
+
+        /// <summary>4.3: where PrepareHands put each palm, while the grip checks run (null outside them)</summary>
+        static Dictionary<Footlong.InteractionHand, Vector3> placedPalms;
 
         /// <summary>grab as the hand does, then wait until the palm settles on the hold pose (3 frames in tolerance) or 2 s of
         /// game time pass. Direct: the prop is first brought to the hand (8 cm in front of the palm, as it lies), because a
@@ -202,8 +217,15 @@ namespace F45Redux
             public readonly List<Renderer> Shown = new List<Renderer>();
             public readonly List<Behaviour> Disabled = new List<Behaviour>();
             public readonly List<F45HandHold> Holds = new List<F45HandHold>();
+            /// <summary>4.3: where each hand's palm was put, and why the hands are not there (null: they are)</summary>
+            public readonly Dictionary<Footlong.InteractionHand, Vector3> PalmAt = new Dictionary<Footlong.InteractionHand, Vector3>();
+            public readonly Dictionary<Footlong.InteractionHand, F45HandHold> HoldOf = new Dictionary<Footlong.InteractionHand, F45HandHold>();
+            public string NotPlaced = "not prepared";
             public string Note = "";
         }
+
+        /// <summary>4.3: how far a palm may be from where the test put it before a measurement does not count</summary>
+        const float HandPlacedM = 0.01f;
 
         static List<Renderer> HandRenderers(Footlong.InteractionHand hand)
         {
@@ -257,6 +279,14 @@ namespace F45Redux
                         chain.Add(t.name + ":" + tn + (bh.enabled ? "" : "(off)"));
                         if (bh.enabled && (tn.Contains("PoseDriver") || tn.Contains("TrackedPose") || tn.EndsWith("XRController") || tn.Contains("ControllerPose")))
                         { bh.enabled = false; rig.Disabled.Add(bh); if (driven == null) driven = t; }
+                        // 4.3: the game's own driver, on the Playspace (execution order -100), writes both controllers'
+                        // local poses from the device in every Update, after F45HandHold's Update (-32000). The hold then
+                        // stood only in the physics step and LateUpdate: the item was held where the test put the hand,
+                        // and the test, reading between Update and LateUpdate, read the palm at the untracked rest pose,
+                        // 1.48 m and 60 degrees away. Off for the checks, so nothing moves the hands back. It moves the
+                        // controllers, not the object it sits on, so it is not the object to hold
+                        else if (bh.enabled && tn == "HandTrackingDriver")
+                        { bh.enabled = false; rig.Disabled.Add(bh); }
                     }
                     if (t.GetComponent<Footlong.Player>() != null) break;
                 }
@@ -265,17 +295,59 @@ namespace F45Redux
                 var hp = head != null ? head.position : palm;
                 var hf = head != null ? head.forward : Vector3.forward; hf.y = 0f; hf = hf.sqrMagnitude > 1e-4f ? hf.normalized : Vector3.forward;
                 var hr = Vector3.Cross(Vector3.up, hf);
-                var want = hp + hf * 0.35f + hr * (h.xrHand == Footlong.Input.XRHand.Left ? -0.30f : 0.30f);
+                // 4.3: 60 cm in front of the head (was 35): with the palm now really there, an item put 30 mm in front of it
+                // must clear the player's own body colliders (the 4.2 log: "its box overlapped: Player, head, torso")
+                var want = hp + hf * 0.60f + hr * (h.xrHand == Footlong.Input.XRHand.Left ? -0.30f : 0.30f);
                 want.y = OnGround(b, want.x, want.z).y + 1.0f;
                 rig.Moved.Add((c, c.position, c.rotation));
                 var hold = c.gameObject.AddComponent<F45HandHold>();
                 hold.Target = c.position + (want - palm);
-                hold.Rotation = c.rotation;
+                var cr = c.rotation;
+                hold.Rotation = Mathf.Abs(Norm(cr) - 1f) < 0.01f ? cr : Quaternion.LookRotation(hf, Vector3.up);
                 rig.Holds.Add(hold);
+                rig.HoldOf[h] = hold;
+                rig.PalmAt[h] = want;
                 sb.Append($"{h.xrHand} hand chain: {string.Join(", ", chain)}; held at {hold.Target} through {c.name} | ");
             }
             for (int i = 0; i < 4; i++) yield return null;
+            // 4.3: the hands must be where the test put them, read at the time the checks read them (between Update
+            // and LateUpdate, after a physics step)
+            yield return new WaitForFixedUpdate();
+            yield return null;
+            // 4.3: the hold's target was aimed from a palm read in the frame the game's driver was switched off, which is
+            // not where the palm sits on the held controller (a 4.3 run: controller held at (0.33, 0.84, 0.32), palm then at
+            // (0.30, 0.82, 0.32), 992 mm from the aim point). The palm is now brought to its place by what it reads: the
+            // remaining error is added to the hold's target and read again, up to three times
+            var steps = new Dictionary<Footlong.InteractionHand, List<float>>();
+            for (int pass = 0; pass < 3; pass++)
+            {
+                bool moved = false;
+                foreach (var h in hands)
+                {
+                    if (h.animator == null || !rig.PalmAt.TryGetValue(h, out var at) || !rig.HoldOf.TryGetValue(h, out var hold) || hold == null) continue;
+                    var err = at - h.animator.GetUnanimatedPalmPosition();
+                    if (!steps.TryGetValue(h, out var l)) steps[h] = l = new List<float>();
+                    l.Add(err.magnitude);
+                    if (err.magnitude <= 0.001f) continue;
+                    hold.Target += err;
+                    moved = true;
+                }
+                if (!moved) break;
+                for (int i = 0; i < 2; i++) yield return null;
+                yield return new WaitForFixedUpdate();
+                yield return null;
+            }
+            var off = new List<string>();
+            foreach (var h in hands)
+            {
+                if (h.animator == null || !rig.PalmAt.TryGetValue(h, out var at)) { off.Add($"{h.xrHand}: not placed"); continue; }
+                float d = Vector3.Distance(h.animator.GetUnanimatedPalmPosition(), at);
+                sb.Append($"{h.xrHand} palm placed: {(steps.TryGetValue(h, out var l) ? string.Join(" -> ", l.Select(x => $"{x * 1000f:0} mm")) + " -> " : "")}{d * 1000f:0.0} mm from its place, the controller held at {(rig.HoldOf.TryGetValue(h, out var hh) && hh != null ? hh.Target.ToString() : "?")} | ");
+                if (d > HandPlacedM) off.Add($"{h.xrHand}: the palm is {d * 1000f:0} mm from where the test put it");
+            }
+            rig.NotPlaced = off.Count > 0 ? string.Join("; ", off) : null;
             foreach (var h in hands) sb.Append("after: " + HandState(h) + " | ");
+            sb.Append($"hands placed: {(rig.NotPlaced == null ? $"both palms within {HandPlacedM * 1000f:0} mm of where the test put them" : rig.NotPlaced)} | ");
             // which cameras draw the hands' layers (the game may draw hands with a camera of its own)
             int handMask = 0;
             foreach (var h in hands) foreach (var r in HandRenderers(h)) handMask |= 1 << r.gameObject.layer;
@@ -294,7 +366,7 @@ namespace F45Redux
             foreach (var c in rig.Disabled) if (c != null) c.enabled = true;
             foreach (var c in rig.Enabled) if (c != null) c.enabled = false;
             for (int i = rig.Activated.Count - 1; i >= 0; i--) if (rig.Activated[i] != null) rig.Activated[i].SetActive(false);
-            rig.Shown.Clear(); rig.Moved.Clear(); rig.Enabled.Clear(); rig.Activated.Clear(); rig.Disabled.Clear(); rig.Holds.Clear();
+            rig.Shown.Clear(); rig.Moved.Clear(); rig.Enabled.Clear(); rig.Activated.Clear(); rig.Disabled.Clear(); rig.Holds.Clear(); rig.PalmAt.Clear(); rig.HoldOf.Clear();
         }
 
         /// <summary>two pictures of what the hand holds, with the hands' renderers on and their layers in the camera's mask</summary>
@@ -397,6 +469,9 @@ namespace F45Redux
             var rig = new HandRig();
             yield return StartCoroutine(PrepareHands(b, hands, rig));
             Log("grips: the hands for these checks: " + rig.Note);
+            placedPalms = rig.PalmAt;
+            Check("the desktop hands stay where the test puts them (for the grip measurements)", rig.NotPlaced == null,
+                  rig.NotPlaced ?? string.Join("; ", hands.Select(h => $"{h.xrHand} palm at {h.animator.GetUnanimatedPalmPosition()}, put at {rig.PalmAt[h]}")));
             try
             {
                 // ---- the measuring sticks: the game's own items, spawned as the Vendo spawns, put through the identical direct
@@ -469,11 +544,18 @@ namespace F45Redux
                     PutBack(g, home, homeRot, kin);
                     yield return StartCoroutine(WaitGame(0.3f, 5f));
                     Protect(g, false);
-                    Check($"{id} is held by its grab point (direct and distance grab)", haveStick && direct.Within(dLimD, aLimD) && dist.Within(dLimR, aLimR) && stepAside,
-                          $"{g.name}, borrowed from {st.Item} ({st.Source.name}), pose asset {poseName}; after {GripSettle:0.0} s: " +
+                    string detail = $"{g.name}, borrowed from {st.Item} ({st.Source.name}), pose asset {poseName}; after {GripSettle:0.0} s: " +
                           $"direct grab, right hand: {direct.Dist * 1000f:0.0} mm / {direct.Angle:0.0} deg (game's item {(haveStick ? $"{stick.direct.Dist * 1000f:0.0} mm / {stick.direct.Angle:0.0} deg" : "not measured")}; limit {dLimD * 1000f:0.0} mm / {aLimD:0.0} deg); " +
                           $"distance grab, left hand: {dist.Dist * 1000f:0.0} mm / {dist.Angle:0.0} deg (game's item {(haveStick ? $"{stick.dist.Dist * 1000f:0.0} mm / {stick.dist.Angle:0.0} deg" : "not measured")}; limit {dLimR * 1000f:0.0} mm / {aLimR:0.0} deg); " +
-                          $"the mod's distance-grab pull stepped aside: {stepAside}. Direct: {direct}. Distance: {dist}");
+                          $"the mod's distance-grab pull stepped aside: {stepAside}. Direct: {direct}. Distance: {dist}";
+                    // 4.3: with no measuring stick for this pose (its game item was not held in its pose, or the hands were
+                    // not where the test put them) the prop is not judged: its numbers are logged, no check is recorded
+                    if (!haveStick)
+                    {
+                        Log($"not measured: {id} is held by its grab point (direct and distance grab): the measuring stick for {poseName} did not pass (its check says why); {detail}");
+                        continue;
+                    }
+                    Check($"{id} is held by its grab point (direct and distance grab)", direct.Within(dLimD, aLimD) && dist.Within(dLimR, aLimR) && stepAside, detail);
                 }
 
                 // ---- 3.1: the grips are built in (the values the user tuned in the headset); the dev-only settings file is gone
@@ -549,6 +631,7 @@ namespace F45Redux
             }
             finally
             {
+                placedPalms = null;
                 RestoreHands(hands, rig);
             }
             Log("grips: hands restored: " + string.Join(" | ", hands.Select(HandState)));
