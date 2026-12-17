@@ -50,16 +50,14 @@ H3VR2's Vendo, which stands where the kiosk stood. Leave a level with **Return T
 
 ## Flashlights and the Thing Flinger
 
-H3VR's six attachable flashlights are in the Vendo's SpawnR, in Lasers and Lights. They mount on rails as the game's lasers do,
-and they switch on and off. They go into pockets, quick belt slots, and inventory grids like the game's lasers.
+H3VR's six attachable flashlights are in the Vendo's SpawnR, in Lasers and Lights.
 
 <p align="center">
   <img src="docs/media/f45redux-spawnr-flashlights.webp" alt="The six flashlights in SpawnR's Lasers and Lights folder" width="720">
 </p>
 
 The Thing Flinger is H3VR's clay thrower. It is in SpawnR's Tools and Toys, in the Friendly 45 folder, in every
-sandbox level. It stands in front of the Vendo, loaded with a clay pigeon, so START throws at once. Put something else
-on its tray and press SCAN OBJECT to throw that.
+sandbox level.
 
 <p align="center">
   <img src="docs/media/f45redux-spawnr-thing-flinger.webp" alt="The Thing Flinger's page in SpawnR" width="720">
