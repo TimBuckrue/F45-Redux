@@ -32,9 +32,6 @@ on your PC. They are H3VR's content, so do not share them.
 2. Open RETUBED's Mods page. Drop the zip on it, or press **Install...** and choose it.
 3. Press **Play**.
 
-Up to version 4.1 this mod was called Friendly 45 Range. If you have it, remove Friendly 45 Range on the Mods page.
-F45-Redux stays off while it is there. Your settings and the converted levels carry over by themselves.
-
 ## The first start
 
 The mod looks for H3VR and converts the two levels from it. This takes about two minutes on a fast PC, and it happens
