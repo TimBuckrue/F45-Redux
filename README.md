@@ -32,6 +32,8 @@ on your PC. They are H3VR's content, so do not share them.
 2. Open RETUBED's Mods page. Drop the zip on it, or press **Install...** and choose it.
 3. Press **Play**.
 
+**DO NOT MANUALLY INSTALL THE MOD USING FILE EXPLORER. IT WILL NOT WORK.**
+
 ## The first start
 
 The mod looks for H3VR and converts the two levels from it. This takes about two minutes on a fast PC, and it happens
