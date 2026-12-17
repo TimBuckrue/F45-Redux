@@ -123,7 +123,7 @@ A change made in the Configure app while you are in a level takes effect at once
 The range in H3VR and in this mod:
 
 <p align="center">
-  <img src="docs/media/friendly45-comparison.webp" alt="The Friendly 45 Range in H3VR and in this mod, compared" width="720">
+  <img src="docs/media/f45redux-comparison.webp" alt="The Friendly 45 Range in H3VR and in this mod, compared" width="720">
 </p>
 
 - **Shadows.** The mod draws real-time shadows over the finished picture, because H3VR2's shaders cannot cast or
