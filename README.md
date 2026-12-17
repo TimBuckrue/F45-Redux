@@ -169,3 +169,12 @@ in [notes/DESIGN.md](notes/DESIGN.md).
 
 F45-Redux's own code is under the [MIT license](LICENSE). The levels and everything in them are made by RUST LTD. They are
 not part of this repository or its downloads. The mod converts them from your own H3VR install.
+
+## AI Use
+
+AI was used heavily to speed up development. Some features pertaining to specific hardware remain untested, due to me not having the hardware available to test. Reports would be greatly appreciated.
+
+**Models Used**:
+
+- Claude Fable 5.2
+- Claude Opus 5.5
