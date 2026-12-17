@@ -16,6 +16,10 @@ go into pockets, quick belt slots, and inventory grids like the game's lasers.
 The mod contains no H3VR or H3VR2 content. It builds the levels from your own copy of H3VR. The converted levels stay
 on your PC. They are H3VR's content, so do not share them.
 
+## Download
+
+[![Download the zip](https://img.shields.io/badge/Download-F45--Redux%20v4.3.0%20(zip%2C%20473%20KB)-2ea44f?style=for-the-badge&logo=github)](../../releases/download/v4.3.0/H3VR2-F45_Redux-4.3.0.zip)
+
 ## What you need
 
 - [RETUBED 0.2.12 or newer](https://github.com/TimBuckrue/RETUBED).
