@@ -135,7 +135,13 @@ namespace F45Redux
                       $"{cacheWhy ?? "good"}; icons in the cache folder: {(icons.Count == 0 ? "none" : string.Join(", ", icons.ToArray()))}; run-time files the manifest lists (not checked): {(runListed.Count == 0 ? "none" : string.Join(", ", runListed.ToArray()))}");
             }
 
+            // 4.3: SpawnR's screen with the entry, its folder and its page, for the README
+            Stage("SpawnR pictures", 60f);
+            yield return StartCoroutine(SpawnRPicture(spawner, new[] { sp }, false, "spawnr_list"));
+            yield return StartCoroutine(SpawnRPicture(spawner, new[] { sp }, true, "spawnr_item"));
+
             // spawn through the Vendo's own code (what its Spawn button calls)
+            Stage("the Thing Flinger from the Vendo", 240f);
             int before = VendoFlinger.Spawns;
             float ts = Time.realtimeSinceStartup;
             try { spawner.SpawnItem(def); } catch (Exception e) { Log("ItemSpawner.SpawnItem: " + e.Message); }
@@ -257,5 +263,74 @@ namespace F45Redux
         }
 
         static Vector3 Flat(Vector3 v) { v.y = 0f; return v.sqrMagnitude > 1e-6f ? v.normalized : Vector3.forward; }
+
+        /// <summary>4.3, for the README: the Vendo's SpawnR, opened through the Vendo's own navigation, showing the folder of
+        /// the first of these items scrolled to them (itemPage false) or that item's page, and a picture of the whole
+        /// screen straight on: F45_&lt;test&gt;_&lt;name&gt;.png. SpawnR is left on the Vendo's home screen afterwards.</summary>
+        IEnumerator SpawnRPicture(VendoSpawner s, IList<ItemSpawnerDef> items, bool itemPage, string name)
+        {
+            var os = s.VendOS;
+            string note;
+            try
+            {
+                // the first opening makes SpawnR's folder provider, filled asynchronously (ItemSpawner.Opened)
+                if (!s.IsCurrentApp) os.NavigateAppState(s, null);
+                note = "opened";
+            }
+            catch (Exception e) { Log($"SpawnR {name}: opening failed: {e.Message}"); yield break; }
+            float t0 = Time.realtimeSinceStartup;
+            while (s.Loading && Time.realtimeSinceStartup - t0 < 30f) yield return null;
+            try
+            {
+                s.GoToItem(items[0].Item);      // what the game does for an item: its folder and its page
+                var at = os.CurrentAppState as VendoSpawner.ArmoryAppState;
+                if (!itemPage && at != null && at.Directory != null)
+                {
+                    os.NavigateAppState(s, new VendoSpawner.ArmoryAppState(at.Directory, null));
+                    // the list as DirectoryItemSpawnerPage.Open orders it (an up entry, the folders that show something,
+                    // the folders' items, then the folder's own), scrolled to the row of the first of these items
+                    int first = items.Select(x => ListIndex(s, at.Directory, x)).Where(i => i >= 0).DefaultIfEmpty(-1).Min();
+                    var scroll = s.GetComponentsInChildren<UnityEngine.UI.LoopScrollRectBase>(false).FirstOrDefault();
+                    if (scroll != null && first >= 0) scroll.RefillCells(first);
+                    note = $"folder '{at.Directory.Name}', the first of {items.Count} at list index {first} of {(scroll != null ? scroll.totalCount : -1)}";
+                }
+                else note = $"item page of '{items[0].ItemName}'" + (at == null ? " (no armory state)" : "");
+            }
+            catch (Exception e) { Log($"SpawnR {name}: navigating failed: {e.Message}"); yield break; }
+            yield return new WaitForSecondsRealtime(2f);      // the item pictures load asynchronously
+            // the screen: the VendOS canvas, filling the frame with a little margin
+            var rt = os.Canvas != null ? os.Canvas.transform as RectTransform : null;
+            if (rt == null) { Log($"SpawnR {name}: no VendOS canvas"); yield break; }
+            var c = new Vector3[4]; rt.GetWorldCorners(c);
+            var center = (c[0] + c[2]) * 0.5f;
+            float h = Vector3.Distance(c[0], c[1]), w = Vector3.Distance(c[1], c[2]);
+            const float fov = 30f;
+            float tan = Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad);
+            float dist = Mathf.Max(h * 0.5f / tan, w * 0.5f / (tan * 16f / 9f)) * 1.06f;
+            Log($"SpawnR {name}: {note}; screen {w:F2} x {h:F2} m, camera {dist:F2} m away");
+            yield return StartCoroutine(Picture(null, name, center - rt.forward * dist, center, fov));
+            try { os.NavigateHome(); } catch (Exception) { }
+        }
+
+        static int ListIndex(VendoSpawner s, Footlong.VendOS.ItemSpawner.IItemSpawnerDirectory dir, ItemSpawnerDef item)
+        {
+            var seen = new HashSet<ItemSpawnerDef>(); var list = new List<ItemSpawnerDef>(); int folders = 0;
+            foreach (var d in dir.ChildDirectories)
+            {
+                var sub = new List<ItemSpawnerDef>(); CollectShown(s, d, seen, sub);
+                if (sub.Count == 0) continue;
+                folders++;
+                if (s.AddItemsToParentDirectories) list.AddRange(sub);
+            }
+            foreach (var it in dir.ChildItems) if (s.ShouldItemBeVisible(it) && seen.Add(it)) list.Add(it);
+            int i = list.IndexOf(item);
+            return i < 0 ? -1 : (dir.Parent != null ? 1 : 0) + folders + i;
+        }
+
+        static void CollectShown(VendoSpawner s, Footlong.VendOS.ItemSpawner.IItemSpawnerDirectory d, HashSet<ItemSpawnerDef> seen, List<ItemSpawnerDef> into)
+        {
+            foreach (var c in d.ChildDirectories) CollectShown(s, c, seen, into);
+            foreach (var it in d.ChildItems) if (s.ShouldItemBeVisible(it) && seen.Add(it)) into.Add(it);
+        }
     }
 }

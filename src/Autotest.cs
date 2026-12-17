@@ -1174,7 +1174,9 @@ namespace F45Redux
         IEnumerator Picture(LevelBuilder b, string name, Vector3 from, Vector3 to, float fov, int extraMask = 0, Transform follow = null)
         {
             const int W = 1600, H = 900;
-            var head = b.HeadCamera;
+            // 4.3: b may be null in the game's own levels (the SpawnR pictures): the player's head camera, the test's name
+            var player = b == null && Singleton<Player>.I != null ? Singleton<Player>.I.Head : null;
+            var head = b != null ? b.HeadCamera : player != null ? player.GetComponent<Camera>() : Camera.main;
             var rt = new RenderTexture(W, H, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB) { name = "F45 autotest " + name, antiAliasing = 2 };
             rt.Create();
             var go = new GameObject("F45 autotest camera");
@@ -1210,7 +1212,7 @@ namespace F45Redux
                 lastStats = ImgStats(px);
                 lastPixels = px; lastVP = cam.projectionMatrix * cam.worldToCameraMatrix; lastW = W; lastH = H;   // 3.1: probes
                 double mean = sum / px.Length, std = System.Math.Sqrt(System.Math.Max(0, sum2 / px.Length - mean * mean));
-                string path = Path.Combine(_out, $"F45_{b.Variant}_{name}.png");
+                string path = Path.Combine(_out, $"F45_{(b != null ? b.Variant : _variant)}_{name}.png");
                 File.WriteAllBytes(path, tex.EncodeToPNG());
                 lastMean = mean;
                 string extra = "";

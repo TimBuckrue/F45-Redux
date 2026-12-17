@@ -10,7 +10,7 @@ H3VR's six **flashlight attachments** are in the Vendo too, in Lasers and Lights
 go into pockets, quick belt slots, and inventory grids like the game's lasers.
 
 <p align="center">
-  <img src="docs/media/friendly45-comparison.webp" alt="The Friendly 45 Range in H3VR and in this mod, compared" width="720">
+  <img src="docs/media/f45redux-reveal.webp" alt="The range by day with clay pots, the Vendo, a flashlight, and the Thing Flinger, then by night" width="720">
 </p>
 
 The mod contains no H3VR or H3VR2 content. It builds the levels from your own copy of H3VR. The converted levels stay
@@ -46,6 +46,23 @@ If something is missing, the log has one error line that says what to do. The ga
 
 Pick **Friendly 45 Range** or **Spooky 45 Range** in the Hub's sandbox panel. H3VR's item spawner is replaced by
 H3VR2's Vendo, which stands where the kiosk stood. Leave a level with **Return To Hub** in the pause menu.
+
+## Flashlights and the Thing Flinger
+
+H3VR's six flashlights are in the Vendo's SpawnR, in Lasers and Lights. They mount on rails as the game's lasers do,
+and they switch on and off. They go into pockets, quick belt slots, and inventory grids like the game's lasers.
+
+<p align="center">
+  <img src="docs/media/f45redux-spawnr-flashlights.webp" alt="The six flashlights in SpawnR's Lasers and Lights folder" width="720">
+</p>
+
+The Thing Flinger is H3VR's clay thrower. It is in SpawnR's Tools and Toys, in the Friendly 45 folder, in every
+sandbox level. It stands in front of the Vendo, loaded with a clay pigeon, so START throws at once. Put something else
+on its tray and press SCAN OBJECT to throw that.
+
+<p align="center">
+  <img src="docs/media/f45redux-spawnr-thing-flinger.webp" alt="The Thing Flinger's page in SpawnR" width="720">
+</p>
 
 ## Settings
 
@@ -101,23 +118,13 @@ A change made in the Configure app while you are in a level takes effect at once
 - **To remove the mod,** remove it on the Mods page. Then delete `BepInEx\cache\F45Redux` to free its space.
   Your saves are untouched.
 
-## How props sit in the hand
-
-The cans, clay pots, clay pigeons, and the small steel plate are held the same way every time. Each one borrows the
-hand pose of an H3VR2 item with a similar shape.
-
-- The can is held like H3VR2's juice glass.
-- The pigeons and the plate are held by their edge, like H3VR2's plates.
-- The pots are held by the rim, with the same edge grip turned upright. Take one by its side and it is held by the body
-  with an open hand, at the height you took it.
-- The small steel plate can be held from either face, whichever way your hand meets it.
-
-The standees and the clay thrower have no single sensible grip. They are held wherever your hand takes them.
-
-The pots and two of the flashlights, the Tactical Flashlight and the KlashLight, have hand-made poses. A pose file in
-`BepInEx\config\F45Redux\poses` replaces any of them. See [docs\DEVELOPING.md](docs/DEVELOPING.md#hand-pose-files).
-
 ## Differences from H3VR
+
+The range in H3VR and in this mod:
+
+<p align="center">
+  <img src="docs/media/friendly45-comparison.webp" alt="The Friendly 45 Range in H3VR and in this mod, compared" width="720">
+</p>
 
 - **Shadows.** The mod draws real-time shadows over the finished picture, because H3VR2's shaders cannot cast or
   receive them. They follow H3VR's quality levels. Glass, water, smoke, and other see-through things get no shadows.

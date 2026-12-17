@@ -201,6 +201,12 @@ namespace F45Redux
             Check("the icons are drawn as the game's laser pictures (side view, emitter left, framed alike)", framed && VendoLights.IconYaw == 90f && VendoLights.IconPitch == 0f,
                   $"camera yaw {VendoLights.IconYaw}, pitch {VendoLights.IconPitch}; {string.Join("; ", framing.ToArray())}; the game's pictures for comparison: {gameIcons}");
 
+            // 4.3: SpawnR's screen with the six entries in their folder, and one light's page, for the README
+            Stage("SpawnR pictures", 60f);
+            var shown = doc.lights.Select(l => VendoLights.Defs[l.id].GetProperty<ItemSpawnerDef>()).ToList();
+            yield return StartCoroutine(SpawnRPicture(spawner, shown, false, "spawnr_list"));
+            yield return StartCoroutine(SpawnRPicture(spawner, shown, true, "spawnr_item"));
+
             // ---- each light: spawned, switched on and off
             Stage("each light from the Vendo", 300f);
             var lights = new List<F45Light>();
