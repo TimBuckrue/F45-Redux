@@ -123,6 +123,15 @@ namespace F45Redux
             }
             Check("the Vendo lists all six beside the game's lasers", allListed && laserDir != null,
                   $"folders {VendoLights.FolderUsed}; the game's Laser_Nstar under {(laserDir != null ? laserDir.Name : "not found")}; {string.Join("; ", where.ToArray())}");
+            // 4.3 fix: the names H3VR's own spawner shows (the owner's list), in the list and in the item's description, by ItemID
+            {
+                var want = new[] { "Tactical Flashlight", "Klashlight", "SureGlow Light", "Compact Flashlight 1", "Compact Flashlight 2", "Scout Flashlight" };
+                var spawners = doc.lights.Select(l => VendoLights.Defs.TryGetValue(l.id, out var d) ? d.GetProperty<ItemSpawnerDef>() : null).ToList();
+                bool namesOk = spawners.All(sp => sp != null) && want.All(n => spawners.Count(sp => sp.ItemName == n) == 1) && spawners.Count == want.Length &&
+                               doc.lights.All(l => VendoLights.Defs[l.id].GetProperty<ItemSpawnerDef>().ItemName == F45Lights.ShownNames[l.id] && VendoLights.Defs[l.id].GetProperty<ItemSpawnerDef>().Description.Contains(F45Lights.ShownNames[l.id]));
+                Check("the six show the names of H3VR's own spawner, in the list and in their descriptions", namesOk,
+                      "in the Vendo's order: " + string.Join(", ", doc.lights.Select(l => $"{l.id} '{(VendoLights.Defs.TryGetValue(l.id, out var d) ? d.GetProperty<ItemSpawnerDef>().ItemName : "missing")}'").ToArray()));
+            }
             // the owner's name for that folder, in the tree, the breadcrumbs, and the page titles (all of them ask the
             // provider's Directory.Name), with the folder's reference id unchanged
             var rf = VendoLights.RenamedFolder;
@@ -253,7 +262,7 @@ namespace F45Redux
                       $"on {fl.IsOn}, setting {fl.SettingsIndex}, saved {fl.SavedSetting}; sound {F45Lights.LastSound}");
             }
             // 4.3: the built-in hand poses (no file in the self-test's config folder): the Tactical Flashlight and the
-            // KlashLight hold with theirs, both hands as built in. The other four hold with the game laser's borrowed pose
+            // Klashlight hold with theirs, both hands as built in. The other four hold with the game laser's borrowed pose
             {
                 var expected = new[] { "TacticalFlashlight", "KlashLight" };
                 var laserPose = F45LightKit.Current != null && F45LightKit.Current.PoseSource != null ? F45LightKit.Current.PoseSource.mainPose : null;
@@ -282,7 +291,7 @@ namespace F45Redux
                     ok &= good;
                     sb.Append($"{fl.Def.id}: {(good ? "ok" : "WRONG")} ({note}); ");
                 }
-                Check("the Tactical Flashlight and the KlashLight hold with their built-in hand poses, the other four with the game laser's", ok, sb.ToString());
+                Check("the Tactical Flashlight and the Klashlight hold with their built-in hand poses, the other four with the game laser's", ok, sb.ToString());
             }
 
             // the long press: H3VR opens its settings panel (not rebuilt) and does not switch

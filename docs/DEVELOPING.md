@@ -207,8 +207,8 @@ For each name, the pose used is the first of these that exists:
 | `SodaCanSarge_Grip.json` | the soda can (`F45 grip 0`) | no | the borrowed glass pose |
 | `ClayPigeonSmall_Grip.json`, `ClayPigeonLarge_Grip.json` | a clay pigeon's edge (`F45 grip k`) | no | the borrowed plate pose |
 | `SteelPlate10InchRound_Grip.json` | the small steel plate, both faces (`F45 grip k`, `F45 grip back k`) | no | the borrowed plate pose |
-| `TacticalFlashlight_Grip.json`, `KlashLight_Grip.json` | those two flashlights (`F45 grip`) | yes | the borrowed laser pose |
-| `SureglowLight_Grip.json`, `CompactFlashlight1_Grip.json`, `CompactFlashlight2_Grip.json`, `ScoutFlashlight_Grip.json` | the other flashlights (`F45 grip`) | no | the borrowed laser pose |
+| `TacticalFlashlight_Grip.json`, `KlashLight_Grip.json` | the Tactical Flashlight and the Klashlight (`F45 grip`) | yes | the borrowed laser pose |
+| `SureglowLight_Grip.json`, `CompactFlashlight1_Grip.json`, `CompactFlashlight2_Grip.json`, `ScoutFlashlight_Grip.json` | the SureGlow Light, Compact Flashlight 1 and 2, and the Scout Flashlight (`F45 grip`) | no | the borrowed laser pose |
 
 - The mod reads a file when its grab points are made, and again when it changes. It checks four times a second while
   one of its levels is up, and while the flashlights are in a level. A hand that holds the prop shows the change at

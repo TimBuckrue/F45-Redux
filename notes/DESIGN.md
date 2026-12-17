@@ -3158,6 +3158,19 @@ run through `Safe`, which turns an error into one failed check and goes on. Ever
 30 s of real time, and `WaitGame` counts game time, so a pause from a focus loss only lengthens a wait (the self-test
 unpauses itself at once). The stage takes about 25 s of game time. Its limit is now 180 s.
 
+### The lights' shown names (same 4.3.0)
+The owner wants the names H3VR's own spawner shows: Tactical Flashlight, Klashlight, SureGlow Light, Compact Flashlight 1,
+Compact Flashlight 2, Scout Flashlight. The cache holds each prefab's `FVRObject.DisplayName` (the table under "What H3VR
+has"), never the fallback to the object's name (that would read `KleshFlashLight`, `SureGlowFlashLight`, and so on). For
+four lights that DisplayName reads like an internal name. H3VR's spawner pages show the `ItemSpawnerID` assets' own
+names instead, which the extractor does not read. `F45Lights.ShownNames` maps H3VR's ItemID to the shown name, and
+`F45Lights.LoadDoc` applies it to the loaded document. Everything a player reads comes from that name: the Vendo's list
+and item page, the description ("H3VR's <name>. Added by F45-Redux."), the light's object name, and the log lines. The
+ItemID stays the identity: content ids, icon files, pose file names, and the self-test's pose expectations. The cache
+format is unchanged, so no player converts again. The Vendo's list keeps the order the lights are registered in (the
+content system's order, no sorting by name), which is the cache's order and did not change. Self-test: "the six show the
+names of H3VR's own spawner, in the list and in their descriptions".
+
 ## Revision 4.3: tree wind (tried and taken out)
 
 The trees stand still, as in 4.2. Two ways to give them H3VR's wind were built in 4.3 and removed again before release.

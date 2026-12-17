@@ -97,6 +97,20 @@ namespace F45Redux
         internal static readonly List<F45Light> Live = new List<F45Light>();
         internal static int Built, Toggles, AttachSounds;
 
+        /// <summary>4.3 fix (the owner's names): the names H3VR's own spawner shows for the lights (its item pages), by
+        /// H3VR's ItemID. The cache holds each prefab's FVRObject DisplayName, which for four of them reads like an
+        /// internal name ("KlashLight", "SureglowLight", "CompactFlashlight1", "CompactFlashlight2"). Only the shown name
+        /// changes: the ItemID stays every light's identity (content ids, icon files, pose file names).</summary>
+        internal static readonly Dictionary<string, string> ShownNames = new Dictionary<string, string>
+        {
+            { "TacticalFlashlight", "Tactical Flashlight" },
+            { "KlashLight", "Klashlight" },
+            { "SureglowLight", "SureGlow Light" },
+            { "CompactFlashlight1", "Compact Flashlight 1" },
+            { "CompactFlashlight2", "Compact Flashlight 2" },
+            { "ScoutFlashlight", "Scout Flashlight" },
+        };
+
         /// <summary>lights/lights.json, once; false (with the reason in DocError) when the cache has no flashlights</summary>
         internal static bool LoadDoc()
         {
@@ -108,6 +122,7 @@ namespace F45Redux
                 if (!File.Exists(p)) { DocError = "the converted copy has no flashlights"; return false; }
                 var d = Newtonsoft.Json.JsonConvert.DeserializeObject<LightsDoc>(File.ReadAllText(p));
                 if (d?.lights == null || d.lights.Count == 0 || d.textures == null || d.materials == null || d.meshes == null) { DocError = "lights/lights.json is incomplete"; return false; }
+                foreach (var l in d.lights) if (l != null && l.id != null && ShownNames.TryGetValue(l.id, out var shown)) l.name = shown;
                 Doc = d;
                 return true;
             }
