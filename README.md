@@ -50,7 +50,7 @@ H3VR2's Vendo, which stands where the kiosk stood. Leave a level with **Return T
 
 ## Flashlights and the Thing Flinger
 
-H3VR's six flashlights are in the Vendo's SpawnR, in Lasers and Lights. They mount on rails as the game's lasers do,
+H3VR's six attachable flashlights are in the Vendo's SpawnR, in Lasers and Lights. They mount on rails as the game's lasers do,
 and they switch on and off. They go into pockets, quick belt slots, and inventory grids like the game's lasers.
 
 <p align="center">
