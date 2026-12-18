@@ -1,5 +1,9 @@
 # F45-Redux
 
+<p align="center">
+  <img src="docs/media/f45redux-friendly45.png" alt="The Friendly 45 Range from beside the Vendo, looking down the range to the red target" width="720">
+</p>
+
 This mod brings two levels of the first game, H3VR, to H3VR2's sandbox in RETUBED. They are **Friendly 45 Range** by
 day and **Spooky 45 Range** by night. Both appear in the Hub's sandbox panel next to the game's own levels.
 
