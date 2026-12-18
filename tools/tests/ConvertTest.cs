@@ -61,11 +61,16 @@ static class ConvertTest
             var conv = new Converter();
             conv.Start(python, Converter.Arguments(script, tmp, pid, h3vr, noSteam), Path.GetDirectoryName(script));
             double t0 = clock.Elapsed.TotalSeconds;
+            string lastTile = null;
             while (true)
             {
                 bool exited = conv.HasExited;
                 while (conv.TryRead(out var line))
                     foreach (var o in relay.Line(line, clock.Elapsed.TotalSeconds - t0)) Log(o.Level.ToString(), o.Text);
+                // 4.3.1: what the Hub's tile would say, each time it changes
+                string tile = TileText.Step(relay.Step, relay.Steps, relay.StepName, relay.CountDone, relay.CountTotal);
+                if (tile != lastTile) Console.WriteLine($"tile: {tile} | {TileText.Done(relay.Step, relay.Steps, relay.CountDone, relay.CountTotal):0.000}");
+                lastTile = tile;
                 if (exited) break;
                 foreach (var o in relay.Tick(clock.Elapsed.TotalSeconds - t0)) Log(o.Level.ToString(), o.Text);
                 Thread.Sleep(250);

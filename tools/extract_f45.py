@@ -30,6 +30,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 import traceback
@@ -57,6 +58,7 @@ STAGES = (
     ("verifying", "checking the result", 7),
 )
 NEED_FREE = 1 << 30            # bytes of free disk space asked for (the cache is about 860 MB)
+COUNT_LINE = re.compile(r"^\s+(\S.*?) (\d+)/(\d+)$")      # a stage's count line: "  textures 40/300"
 
 
 class Progress:
@@ -77,13 +79,19 @@ class Progress:
             print(f"@@F45 {verb} {text}".rstrip(), flush=True)
 
     def seen(self, msg):
-        """a line of the extractor's log: a stage begins when it is the first line of a later stage"""
+        """a line of the extractor's log: a stage begins when it is the first line of a later stage. 2.11.2: the stage
+        is also step n of the run's steps, and a stage's own count line ("  textures 40/300") gives its items done"""
         for j in range(self.i + 1, len(self.stages)):
             if msg.startswith(self.stages[j][0]):
                 self.i = j
                 a, b = self.marks[j]
                 self.emit("stage", f"{a} {b} {self.stages[j][2]} {self.stages[j][1]}")
+                self.emit("step", f"{j + 1} {len(self.stages)} {self.stages[j][1]}")
                 return
+        if self.i >= 0:
+            m = COUNT_LINE.match(msg)
+            if m and m.group(1) == self.stages[self.i][0].strip():
+                self.emit("count", f"{m.group(2)} {m.group(3)}")
 
 
 def watch_parent(pid, log):

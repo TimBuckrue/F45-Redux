@@ -3,6 +3,8 @@
 // game keeps starting. Its progress goes to the BepInEx log (and console). When it is done the levels are registered
 // in the same session. When anything is missing (H3VR, Python, the extractor) or the conversion fails, one error line
 // says what to do, nothing is patched, and the game runs as if the mod were off. Nothing here throws into the game.
+// 4.3.1: the Hub's sandbox panel tile shows the conversion's steps, and on a failure what is wrong and how to fix it
+// (BuildingTile.cs, TileText.cs).
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -59,7 +61,13 @@ namespace F45Redux
             return Path.Combine(Path.Combine(Path.Combine(root, "app"), "python"), "python.exe");
         }
 
-        internal static string ExtractorPath() => Path.Combine(Path.Combine(Plugin.PluginDir, "tools"), "extract_f45.py");
+        internal static string ExtractorPath()
+        {
+#if !RELEASE
+            if (TileTest.ExtractorPath() is string staged) return staged;     // 4.3.1: the tile's self-test
+#endif
+            return Path.Combine(Path.Combine(Plugin.PluginDir, "tools"), "extract_f45.py");
+        }
 
         static bool HasArg(string name)
         {
@@ -72,6 +80,9 @@ namespace F45Redux
         /// conversion was started in the background or the mod is off</summary>
         internal static bool Start(Plugin plugin)
         {
+#if !RELEASE
+            if (TileTest.Arm(plugin)) return false;      // 4.3.1: -f45-stage, the tile's self-test (AutotestTile.cs)
+#endif
             string why;
             using (var held = CacheStore.TryLock(Plugin.CacheDir))
             {
@@ -86,14 +97,18 @@ namespace F45Redux
                 if (why == null) return true;
             }
             Plugin.Log.LogInfo(Converter.StartLine(Plugin.Version, why));
+            // 4.3: a placeholder tile in the sandbox panel until the levels are ready. 4.3.1: begun before the conversion,
+            // whose checks (the converter missing, ...) run at once and can fail before its first wait: 4.3 began it after
+            // them, so a failure there left a "building" tile that never went
+            BuildingTile.Begin(plugin);
             plugin.StartCoroutine(Run(plugin));
-            BuildingTile.Begin(plugin);      // 4.3: a placeholder tile in the sandbox panel until the levels are ready
             return false;
         }
 
-        static void Fail(string sentence)
+        /// <summary>the one error line, and (4.3.1) the tile in the Hub that says what is wrong and how to fix it</summary>
+        static void Fail(string sentence, Problem problem)
         {
-            BuildingTile.End();
+            BuildingTile.Fail(problem);
             Plugin.Log.LogError(sentence + Converter.Off);
         }
 
@@ -106,6 +121,7 @@ namespace F45Redux
             {
                 if (!told) Plugin.Log.LogInfo("Another copy of the game is converting the levels. Waiting for it to finish.");
                 told = true;
+                BuildingTile.Waiting();
                 yield return new WaitForSecondsRealtime(3f);
                 if (quitting) yield break;
             }
@@ -129,7 +145,7 @@ namespace F45Redux
                     }
                     catch (Exception ex)
                     {
-                        Fail("F45-Redux stopped converting the levels after an error (" + ex.GetType().Name + ": " + ex.Message + ").");
+                        Fail("F45-Redux stopped converting the levels after an error (" + ex.GetType().Name + ": " + ex.Message + ").", Problem.ConvertFailed);
                         break;
                     }
                     yield return cur;
@@ -144,26 +160,31 @@ namespace F45Redux
         static IEnumerator Convert(Plugin plugin)
         {
             string python = PythonPath(), script = ExtractorPath();
-            if (!File.Exists(python))
-            {
-                Fail($"F45-Redux needs the Python that comes with RETUBED, and it is not at {python}. Update RETUBED to 0.2.12 or newer.");
-                yield break;
-            }
+            // 4.3.1: the mod's own files first (a DLL copied without its tools folder), then RETUBED's Python
             if (!File.Exists(script))
             {
-                Fail($"F45-Redux's converter is missing ({script}). Install the mod again from its zip.");
+                Fail($"F45-Redux's converter is missing ({script}). Install the mod again from its zip.", Problem.MissingFiles);
+                yield break;
+            }
+            if (!File.Exists(python))
+            {
+                Fail($"F45-Redux needs the Python that comes with RETUBED, and it is not at {python}. Update RETUBED to 0.2.15 or newer.", Problem.NoPython);
                 yield break;
             }
             if (!CacheStore.IsOurs(Plugin.CacheDir))
             {
-                Fail($"The cache folder {Plugin.CacheDir} holds other files. Set General.CachePath to an empty folder, or clear it.");
+                Fail($"The cache folder {Plugin.CacheDir} holds other files. Set General.CachePath to an empty folder, or clear it.", Problem.CacheFolder);
                 yield break;
             }
             foreach (var d in CacheStore.CleanLeftovers(Plugin.CacheDir))
                 Plugin.Log.LogInfo("An unfinished conversion is still in " + d + " and could not be deleted.");
             int pid = Process.GetCurrentProcess().Id;
             string tmp = CacheStore.TempDir(Plugin.CacheDir, pid);
-            var args = Converter.Arguments(script, tmp, pid, Plugin.CfgH3VRPath.Value, HasArg("-f45-no-steam"));
+            bool noSteam = HasArg("-f45-no-steam");
+#if !RELEASE
+            noSteam |= TileTest.NoSteam;
+#endif
+            var args = Converter.Arguments(script, tmp, pid, Plugin.CfgH3VRPath.Value, noSteam);
             var relay = new ProgressRelay(2.0);
             var conv = new Converter();
             try
@@ -174,7 +195,7 @@ namespace F45Redux
             catch (Exception e)
             {
                 conv.Dispose();
-                Fail($"F45-Redux could not start its converter ({e.Message}).");
+                Fail($"F45-Redux could not start its converter ({e.Message}).", Problem.ConvertFailed);
                 yield break;
             }
 
@@ -183,6 +204,8 @@ namespace F45Redux
             {
                 bool exited = conv.HasExited;
                 Drain(conv, relay, Time.realtimeSinceStartup - t0);
+                // 4.3.1: the tile shows the step the converter reported (it changes only when that does)
+                BuildingTile.Progress(relay.Step, relay.Steps, relay.StepName, relay.CountDone, relay.CountTotal);
                 if (exited) break;
                 foreach (var o in relay.Tick(Time.realtimeSinceStartup - t0)) Say(o);
                 yield return new WaitForSecondsRealtime(0.25f);
@@ -204,7 +227,7 @@ namespace F45Redux
                     Plugin.Log.LogInfo(detail);
                 else if (code != 8)
                     foreach (var t in relay.Tail) Plugin.Log.LogInfo("  converter: " + t);
-                Fail(Converter.ErrorFor(code, relay, kept, Plugin.CacheDir));
+                Fail(Converter.ErrorFor(code, relay, kept, Plugin.CacheDir), Converter.ProblemFor(code));
                 yield break;
             }
 
@@ -225,7 +248,7 @@ namespace F45Redux
             while (!done) yield return null;
             if (err != null)
             {
-                Fail($"F45-Redux converted the levels, but the result could not be used: {err}");
+                Fail($"F45-Redux converted the levels, but the result could not be used: {err}", Problem.ConvertFailed);
                 yield break;
             }
             Activate(plugin, relay.DoneSeconds ?? (Time.realtimeSinceStartup - t0));

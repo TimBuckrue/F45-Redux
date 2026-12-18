@@ -379,8 +379,11 @@ namespace F45Redux
                       $"{pots[0].GripPoints.Count} grab points; {used.Count} different pot(s) used in turn, protected from collision damage while moved (broken during the test: {broke}); " +
                       $"with the pot put so each grip's hold pose is at the palm, the game chose that grip {same} of {total} times, a grip of the other kind (rim vs side) {wrongKind} times, none {none} times; " +
                       $"held where the grip says (25 mm / 20 deg; the desktop hand reads far off, information only) {placedOk} of {total}; misses: {(sb.Length == 0 ? "none" : sb.ToString())}");
-                Check($"{id}: the drawn hand on a side grip stays out of the pot (glove skin at most 3 mm into the wall or rim)", penRead == 2 && penMax <= 0.003f,
-                      $"{penRead} of 2 hands held by side grip 0 with glove vertices read (none read fails); deepest {penMax * 1000f:0.0} mm; {pens}");
+                // 4.3.1: the pots' side grips sit as before 4.3.0, fitted to the computed pose, at the owner's choice: the drawn
+                // hand's little finger is a few mm in the clay (4 to 6 mm measured). For these grips only, the depth is
+                // reported and not failed; the check still fails when a hand is not held or its glove cannot be read
+                Check($"{id}: the drawn hand on a side grip is read on both hands (its depth in the pot is reported, not failed: the side grips sit as the owner chose, fitted to the computed pose)", penRead == 2,
+                      $"{penRead} of 2 hands held by side grip 0 with glove vertices read (none read fails); deepest {penMax * 1000f:0.0} mm into the wall or rim; {pens}");
                 Log($"{id}: {pens}(the glove fit at load: {(F45Grips.SkinNotes.TryGetValue(id, out var sn) ? sn : "not run")}; build-time check of the pose's bones: {st.SideSummary})");
 
                 // 4.3: a hand closing on the side holds the body where it took it, a hand on the rim holds the rim

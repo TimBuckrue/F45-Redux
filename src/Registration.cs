@@ -77,6 +77,7 @@ namespace F45Redux
                 {
                     LastError = "the Indoor Range scene (" + BorrowedGuid + ") is not in the content catalog";
                     Plugin.Log.LogError("[F45] cannot register the levels: " + LastError);
+                    BuildingTile.Fail(Problem.NotStarted);     // 4.3.1: the Hub's tile says so, until a registration succeeds
                     return;
                 }
                 var sandbox = ExternalReference<GameModeDef>.Create(SandboxModeRef).GetAsset();
@@ -84,6 +85,7 @@ namespace F45Redux
                 {
                     LastError = "no Sandbox game mode (" + SandboxModeRef + ")";
                     Plugin.Log.LogError("[F45] cannot register the levels: " + LastError);
+                    BuildingTile.Fail(Problem.NotStarted);
                     return;
                 }
                 if (!byType.TryGetValue(typeof(SceneDef), out var list))
@@ -115,6 +117,7 @@ namespace F45Redux
                     byExt[def.RefId.RefId] = def;
                 }
                 Registrations++;
+                if (BuildingTile.Problem != Problem.None) BuildingTile.End();      // 4.3.1: an earlier registration failed
                 Plugin.Log.LogInfo($"[F45] registered '{Defs["day"].Name}' and '{(Defs.ContainsKey("night") ? Defs["night"].Name : "-")}' as sandbox levels (content init #{Registrations})");
                 // 4.2: the Thing Flinger in the Vendo (its own errors leave the levels registered)
                 VendoFlinger.Register(byType, byExt);
@@ -123,6 +126,7 @@ namespace F45Redux
             {
                 LastError = e.Message;
                 Plugin.Log.LogError("[F45] registering the levels failed: " + e);
+                BuildingTile.Fail(Problem.NotStarted);
             }
         }
 
@@ -140,7 +144,8 @@ namespace F45Redux
                 int changed = 0;
                 foreach (var panel in UnityEngine.Object.FindObjectsByType<SandboxPanel>(FindObjectsInactive.Include, FindObjectsSortMode.None))
                 {
-                    if (panel == null || !panel.gameObject.scene.IsValid()) continue;
+                    // 4.3.1: only the Sandbox mode's panel, as its Awake lists them (4.3 added them to every panel)
+                    if (panel == null || !panel.gameObject.scene.IsValid() || !BuildingTile.IsSandboxPanel(panel)) continue;
                     if (prefabF == null || contF == null || defF == null) return -1;
                     var prefab = prefabF.GetValue(panel) as SandboxGridItem;
                     var container = contF.GetValue(panel) as Transform;

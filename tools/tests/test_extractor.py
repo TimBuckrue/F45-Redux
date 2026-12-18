@@ -77,6 +77,8 @@ class ExtractorTest(unittest.TestCase):
         self.assertEqual(code, 5, text)
         self.assertLess(time.time() - t0, 20, "it should stop within seconds of the game")
         self.assertTrue(any(s.startswith("stage ") for s in said), said)
+        # 4.3.1: each stage is also a counted step, for the Hub's tile
+        self.assertIn("step 1 10 checking H3VR's files", said)
 
 
 if __name__ == "__main__":

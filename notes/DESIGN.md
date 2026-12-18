@@ -3251,3 +3251,123 @@ says so). Only the default changes: BepInEx keeps a value saved in the config fi
 entries no setting binds (`ShadowQuality` is bound before it runs). A config that BepInEx already wrote with High keeps
 High, whether or not the player chose it. The settings check expects the default Medium. The self-test runs on the
 player's own levels, as before; the checks that need a level set it.
+
+## Revision 4.3.1: the Hub tile says what is going on (plugin 4.3.1, extractor 2.11.2, cache unchanged)
+
+### The fault
+A player copied only `F45Redux.dll` into `plugins`, without the zip's `tools` folder. The log said, correctly, that the
+converter is missing and the mod is off, and then "the Hub's sandbox panel shows a placeholder tile until the levels are
+converted". The tile said "building, please wait" for good. Cause: `FirstRun.Start` started the conversion coroutine
+before `BuildingTile.Begin`. A coroutine runs at once up to its first wait, so the checks at its start (the converter,
+Python, the cache folder) failed and called `BuildingTile.End` before the tile had begun. `Begin` came after and kept a
+tile that nothing would remove. Now `Begin` comes first.
+
+### What the tile shows (`src\TileText.cs`, `src\BuildingTile.cs`)
+The tile writes into the grid item's own title and description, where a level shows its name and grid text, on the black
+picture. The title shrinks to fit one line (the game's titles fill the tile with about 16 bold letters at full size).
+The description wraps and shrinks (the game's longest grid text is two lines of about 35 letters). `TileText` keeps
+titles to 26 letters and texts to 72, and `tools\tests\SetupTest.cs` checks that and the wording rules.
+
+- Converting: "Building F45-Redux" and "Looking for H3VR", then "Step n of 10, <step>" from the extractor's new
+  `@@F45 step <n> <of> <name>` line (sent with each `stage` line), and for the textures "Step 9 of 10, textures 42%"
+  from `@@F45 count <done> <total>` (from its own "textures i/n" log line, every 20 textures). No percent is shown
+  that was not counted: the log's progress lines still estimate one from each stage's usual length, the tile does not.
+  A thin bar along the picture's bottom edge shows the steps done (and the textures' share of their step), capped
+  below full. The poll draws the tile four times a second, and only when the text changed. While another game converts:
+  "Waiting for another copy of the game".
+- The levels are off: a `Problem` with its own title and fix. `FirstRun.Fail` takes one for each failure, the exit code
+  gives one (`Converter.ProblemFor`: 2 H3VR not found, 8 disk space, anything else a failed conversion), and
+  `Plugin` (an old copy installed, an exception in `Awake`, patching failed) and `Registration` (the levels could not be
+  registered) call `BuildingTile.Fail` themselves. A converting tile turns into the error tile in place. The error tile
+  stays until the game ends, or until a registration succeeds after one failed.
+- Not a "no levels" case: a damaged or older cache is converted again (the converting tile), and a missing shader
+  bundle leaves the levels on with H3VR's look degraded.
+
+The log line on the first tile is the old one while converting, and "the Hub's sandbox panel shows a tile that says why
+the levels are off: <title>" for a problem. All other log lines are as they were.
+
+The tile and late levels go only into a panel whose `_sandboxGameMode` is the Sandbox mode, as the panel's own `Awake`
+lists levels. 4.3 put the tile, and after a first start the levels, into every `SandboxPanel` with grid items, the
+Challenges Range's too.
+
+### Missing files: RETUBED's Mods page replaces a hand-made folder
+`modman._replaced` matches installed units by plugin GUID as well as by package key, and a folder put into `plugins` by
+hand is a unit of its own. Installing the zip removes `plugins\F45Redux` (or a loose `F45Redux.dll`) whole before the
+zip's folder goes in. So the fix is the zip on the Mods page, with no folder to delete first. The game must be closed,
+since it holds the DLL open.
+
+### Self-test (`src\AutotestTile.cs`)
+`-f45-stage tiles | missing-files | no-h3vr | convert`, in place of `-f45-autotest`. The staged first starts use
+`BepInEx\cache\F45Redux-stage`. Each picture frames the tile alone on a blue background. The checks: the texts as
+expected; the title one line, not overflowing, at least half the size of a level's title beside it; the text at most
+two lines, not overflowing, at least 55% of its full size; in the picture, light pixels in the title's and the text's
+boxes and none in a band along the tile's left, right, and top edges; the tile only in the Sandbox panel; nothing in it
+selectable. `convert` also checks that the steps never go back, the bar only grows and stays below full, a counted
+percent was shown, and the two levels took the tile's place in the Sandbox panel and in no other.
+
+### The pots' side grips back to the computed fit (owner's decision)
+In the headset the owner found the hands floating off the pots on the side grips since 4.3.0, and liked them better as
+they were. `PotBodyGrip.Fit` poses the glove with `Result.Computed` again, as up to 4.2, so the grips sit where that
+fit puts them and the owner's built-in poses are drawn on them as posed. The fit's log line is again the 4.2 one.
+4.3.0's other work stays (the level's teardown, the grip stage's hands placed by measurement). The drawn hand's little
+finger is then 4 to 6 mm in the clay on a side grip, the owner's chosen look: the grip-choice check of the pots' side
+grips reports that depth and fails only when a hand is not held or its glove cannot be read.
+
+### Minimum RETUBED
+4.3.1 asks for RETUBED 0.2.15. The plugin still detects only a missing Python (RETUBED before 0.2.12); its line and the
+"RETUBED needs an update" tile now name 0.2.15.
+
+### What the first game runs of the tile showed
+Once the test stood the player at the panel (the Hub's panels sit under a `UIVolume`, which switches the canvas off
+while the head is outside it), the pictures showed two faults the checks reported. The title ran past both edges ("3VR
+was not four"): the prefab's title autosizes from 72, the tile's height holds a level's name near 27, and the floor of
+40% of 72 (28.8) was above that, so a long title stopped shrinking. The floor is now 20% of the maximum (14.4), half a
+level's title, and a title that fits is drawn the size of a level's. The tile also showed a light gray gradient behind
+white letters: the grid item draws more than its `Background`. Every other picture in the tile is now switched off
+(not a `Mask`'s own graphic) and a dark backing (0.11 gray, the panel is about 0.24) fills the picture under the texts
+and the bar. The picture checks now take the backing as the tile's median shade, count letters as pixels 90 above it,
+and add a contrast check (backing at most 60 of 255, the title's letters at least 200, the text's at least 110 above the
+backing); the title check also asks for the letters inside the title's box and no larger than a level's title.
+
+### The bar, the hyphen, and the levels' names on the tile
+The third game run passed every check, but its pictures showed no progress bar: it hung from the picture's bottom edge,
+and the picture is larger than the tile and clipped by a mask above it (it zooms on hover), so the bar was outside what
+the tile shows. It now hangs from that mask's object (else the tile's root), drawn last in it, 4% of the tile's height.
+A picture check now finds it inside the tile, sees its track, measures its light part against the value (within 5%),
+and the convert case checks that the light part grew from picture to picture. The description wrapped "F45-" /
+"Redux": every "F45-Redux" in the tile's text is now wrapped in TextMeshPro's `<nobr>` tag (the font may have no
+non-breaking hyphen), and the text check says on which lines the text broke. At the owner's wish the tile names the two
+levels: "Step 3 of 10, Friendly 45" and "Step 4 of 10, Spooky 45" (`TileText.StepName`). The extractor's stage names,
+and so the log's "Converting the levels: the day level, 34%" lines, are unchanged.
+
+### Showcase stills and reel (developer build only)
+`-f45-stage shot` and `-f45-stage reel` (with `-f45-autotest day`) render showcase pictures of Friendly 45 instead of
+testing it (`src\AutotestShot.cs`, `src\AutotestReel.cs`; the release build leaves them out, and the two hooks they need
+in `src\Shading.cs` are compiled only without RELEASE).
+
+- The objects: the Vendo is `LevelBuilder.Vendo`. The red target is the level's red steel square,
+  `WoodTargetSupportAssemblage1/HangingLargeSquare/SteelPlate_LargeSquare (1)` (material `mtl_TargetMetalRed`, H3VR
+  (-3.61, 0.11, 8.7)), the red square on the wooden stand in front of the round plates in the self-test's
+  `firing_line` picture. The level's only other red renderer is the Vault's gong (`VaultDay/28 SteelPlateGong`), 166 m
+  up the hill.
+- The still: six framings behind and beside the Vendo, at 1.6, 2.4, and 3.2 m back along the line from the Vendo to the
+  target and 1.65 or 1.85 m above the ground. For each, the side offset (0.3 to 3 m) is searched so that the Vendo's
+  right edge lands near 36% of the width, whole in the frame, the camera clear of colliders, and the target in sight.
+  The yaw and pitch are then solved so that the target lands at 2/3 of the width and 42% of the height. The field of
+  view is 38 degrees vertical, about a 35 mm lens.
+- The quality during the render, put back after:
+  - shadow map at the largest power of two up to 16384 that the GPU takes (four 8192 cascades; Ultra has 2048, four
+    1024 cascades);
+  - 600 m of shadow distance (Ultra 320 m), splits at 12, 45, and 160 m (Ultra 5.1, 55.4, and 134.4 m);
+  - the bias in texels as the level sets it, so it scales with the finer texels;
+  - LOD bias 1000 and maximum LOD level 0, no texture mip limit and no mip streaming, anisotropic filtering forced
+    at 16x;
+  - the still rendered at 7680x4320 with MSAA 2x, then reduced in linear light to 3840x2160 and to 1920x1080.
+  - What these renders cannot raise: the shadow edge filter, which is the resolve shader's fixed filter in the bundle,
+    and URP's additional-light shadows, which the game's shaders do not receive.
+- The reel: up to seven shots with a hard cut between them, each one steady move of 2.5 to 3 s, the first easing in
+  and the last easing out. The game's clock advances 1/24 s per frame (`Time.captureDeltaTime`). Depth of field is
+  URP's Bokeh on a global volume above the level's own, from each shot's lens: focal length on URP's 24 mm frame
+  height, which also sets the field of view, an f-number, and the focus on the subject at every frame. The frames are
+  1920x1080, rendered at 3840x2160 with MSAA 2x and reduced in linear light. `tools\dev\make_reel.py` makes the GIF
+  (one palette, Bayer dithering, gifsicle lossy) and the animated WebP with ffmpeg and gifsicle.

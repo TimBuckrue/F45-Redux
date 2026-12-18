@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _env  # noqa: E402
 
 SCRIPT = os.path.join(_env.ROOT, "tools", "extract_f45.py")
-SOURCES = ("CacheStore.cs", "Converter.cs", "ProgressRelay.cs", "CacheModel.cs", "Rename.cs")
+SOURCES = ("CacheStore.cs", "Converter.cs", "ProgressRelay.cs", "CacheModel.cs", "Rename.cs", "TileText.cs")
 
 
 @unittest.skipUnless(_env.retubed() and _env.python(), "set F45_RETUBED (see _env.py)")
@@ -114,7 +114,14 @@ class ConvertTest(unittest.TestCase):
         self.assertIn("no leftovers", r.stdout)
         progress = [ln for ln in r.stdout.splitlines() if "Converting the levels:" in ln]
         self.assertTrue(10 <= len(progress) <= 60, len(progress))
-        r = self.run_first_start(bep)                                          # the next start: instant
+        # 4.3.1: the Hub's tile counts steps (never back, under 1 until done) and the textures' items
+        tiles = [ln[6:].rsplit(" | ", 1) for ln in r.stdout.splitlines() if ln.startswith("tile: ")]
+        steps = [int(t.split(" ")[1]) for t, _ in tiles if t.startswith("Step ")]
+        done = [float(f) for _, f in tiles]
+        self.assertTrue(len(steps) >= 8 and steps == sorted(steps) and steps[-1] == 10, tiles)
+        self.assertTrue(done == sorted(done) and max(done) < 1, tiles)
+        self.assertTrue(any(t.startswith("Step 9 of 10, textures ") and t.endswith("%") for t, _ in tiles), tiles)
+        r = self.run_first_start(bep)                                        # the next start: instant
         self.assertIn("the cache is good", r.stdout)
 
 

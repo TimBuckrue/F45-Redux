@@ -264,12 +264,10 @@ namespace F45Redux
         internal static (Vector3 off, string note) Fit(Gloves gl, GripSetting st, PropShape shape)
         {
             var r = st.Body;
-            // 4.3: the pose the game draws on these grab points: the pose file's or the built-in pose when there is one
-            // (copied into Asset), else the computed one. Until 4.3.0's self-test this fitted the computed pose (Computed)
-            // while the hand drawn was the built-in pose: the fit reported the small pot's skin 1.0 mm and the large pot's
-            // 0.4 mm into the wall, and the drawn glove's little finger was 3.9 mm and 6.2 mm in. A pose file that changes
-            // while the level is up does not move the grab points again (the fit runs once per glove)
-            var fitPose = r.Asset ?? r.Computed;
+            // the computed pose: a pose file is placed relative to the grab points as this fit leaves them.
+            // 4.3.0 fitted the drawn pose instead (Asset first), which moved the side grips 24 to 25 mm out and left the
+            // hands floating off the pot. The owner's own poses look right on the computed fit, so 4.3.1 is back to it.
+            var fitPose = r.Computed ?? r.Asset;
             var skin = new[] { Skin(gl, Footlong.Input.XRHand.Right, fitPose), Skin(gl, Footlong.Input.XRHand.Left, fitPose) };
             if (skin[0] == null || skin[1] == null) return (st.BodyOff, "the glove's skin could not be posed; body grips left as they are");
             var slides = new[] { 0f, -0.5f * r.Length, 0.5f * r.Length };
@@ -296,8 +294,7 @@ namespace F45Redux
             }
             bestD = Depth(bestO, 1, out var at1);
             string where0 = d0 > 0f ? F45Grips.ShellWhere(shape, at0) : "nowhere", where1 = bestD > 0f ? F45Grips.ShellWhere(shape, at1) : "nowhere";
-            string which = ReferenceEquals(fitPose, r.Computed) ? "the computed pose" : $"the pose in use ({fitPose.name}, the built-in or a file's when there is one)";
-            return (r.Normal * bestO, $"glove skin ({skin[0].Count}/{skin[1].Count} vertices) in {which} on the body grips, at the middle and both ends of the slide: deepest {d0 * 1000f:0.0} mm in the pot's shell ({where0}) as built; " +
+            return (r.Normal * bestO, $"glove skin ({skin[0].Count}/{skin[1].Count} vertices) on the body grips, at the middle and both ends of the slide: deepest {d0 * 1000f:0.0} mm in the pot's shell ({where0}) as built; " +
                                        $"moved {bestO * 1000f:0} mm {(bestO >= 0f ? "out" : "in")} along the wall's normal (the nearest place with at most 1 mm): deepest now {bestD * 1000f:0.0} mm ({where1})");
         }
     }

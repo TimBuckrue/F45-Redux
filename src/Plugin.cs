@@ -12,6 +12,8 @@
 //   - 4.0: the cache is in BepInEx's cache folder and the plugin makes it itself on the first start (FirstRun.cs).
 //   - 4.2: the mod is F45-Redux (it was Friendly 45 Range). Its config, settings section, and cache carry over from the
 //     old name once, and it stays off while an old copy is still installed (Rename.cs).
+//   - 4.3.1: whenever the mod has no levels to show, the Hub's sandbox panel has one tile that says why: the conversion's
+//     step while it runs, or what is wrong and how to fix it (BuildingTile.cs, TileText.cs).
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -31,7 +33,7 @@ namespace F45Redux
     {
         public const string Guid = "retubed.mods.f45redux";
         public const string Name = "F45-Redux";
-        public const string Version = "4.3.0";
+        public const string Version = "4.3.1";
         // 4.3: cache format 8, extractor 2.11.0 (H3VR's flashlights under lights/): an older cache is converted again once.
         // 2.11.1: the trees' wind mask at its real values (2.11.0 kept only 0 or 1)
         public const string MinExtractor = "2.11.1";
@@ -76,7 +78,10 @@ namespace F45Redux
             // 4.2: an old copy (Friendly 45 Range) has another GUID, so BepInEx loads it too. Both would register the
             // levels: this one stays off, binds nothing (no config file is written), and leaves the old copy's files alone
             if (OldCopyInstalled())
+            {
+                BuildingTile.Fail(Problem.OldCopy);      // 4.3.1: the Hub's tile says so too
                 return;
+            }
             MoveOldConfig();
             MoveOldSection();
             CfgH3VRPath = Config.Bind("General", "H3VRPath", "",
@@ -143,6 +148,7 @@ namespace F45Redux
             catch (Exception e)
             {
                 Log.LogError("F45-Redux could not start (" + e.GetType().Name + ": " + e.Message + "). F45-Redux is off for now. The game runs without it.");
+                BuildingTile.Fail(Problem.NotStarted);
             }
         }
 
@@ -162,6 +168,7 @@ namespace F45Redux
             {
                 try { h?.UnpatchSelf(); } catch (Exception) { }
                 Log.LogError("F45-Redux: patching the game failed, the levels are off: " + e);
+                BuildingTile.Fail(Problem.NotStarted);
                 return false;
             }
             Ready = true;

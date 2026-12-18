@@ -124,6 +124,9 @@ namespace F45Redux
         /// <summary>a line before the error, with what the extractor found out (where it looked for H3VR), or null</summary>
         internal static string DetailFor(int code, ProgressRelay relay) => code == 2 ? relay.Failure : null;
 
+        /// <summary>4.3.1: what the Hub's tile says for a failed conversion (exit codes: see tools/extract_f45.py)</summary>
+        internal static Problem ProblemFor(int code) => code == 2 ? Problem.NoH3VR : code == 8 ? Problem.NoSpace : Problem.ConvertFailed;
+
         /// <summary>the one error line for a failed conversion (exit codes: see tools/extract_f45.py)</summary>
         internal static string ErrorFor(int code, ProgressRelay relay, string keptLog, string cacheDir)
         {

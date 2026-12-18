@@ -1,5 +1,6 @@
 // Offline test of the plugin's cache handling and progress relay (no Unity, no game): src/CacheStore.cs,
-// src/ProgressRelay.cs, src/CacheModel.cs, and src/Rename.cs (4.2: the old name carried over), compiled with the
+// src/ProgressRelay.cs, src/CacheModel.cs, src/Rename.cs (4.2: the old name carried over), and src/TileText.cs (4.3.1:
+// the Hub tile's wording and counted progress), compiled with the
 // game's Newtonsoft.Json and run on RETUBED's .NET by test_setup.py.  dotnet SetupTest.dll <scratch folder>
 using System;
 using System.Collections.Generic;
@@ -245,6 +246,43 @@ static class SetupTest
         r2.Line("Traceback (most recent call last):", 1);
         Check("relay: a failure's reason is kept for the one error line", r2.Failure == "H3VR was not found. Steam was not found." && r2.Tail.Count == 1);
         Check("relay: clock text", ProgressRelay.Clock(5) == "5 s" && ProgressRelay.Clock(125) == "2 min 05 s");
+
+        // ---- 4.3.1: counted progress for the Hub's tile, and its wording
+        var r3 = new ProgressRelay(2.0);
+        var seen = new List<string>();
+        var fracs = new List<float>();
+        void Tile() { seen.Add(TileText.Step(r3.Step, r3.Steps, r3.StepName, r3.CountDone, r3.CountTotal)); fracs.Add(TileText.Done(r3.Step, r3.Steps, r3.CountDone, r3.CountTotal)); }
+        Tile();
+        r3.Line("@@F45 stage 0 2 2 checking H3VR's files", 0); r3.Line("@@F45 step 1 10 checking H3VR's files", 0); Tile();
+        r3.Line("@@F45 step 3 10 the day level", 1); Tile();
+        r3.Line("@@F45 count 5 10", 2); Tile();                                      // a count outside its step's own lines: kept (the extractor only sends it for the step)
+        r3.Line("@@F45 step 9 10 textures", 3); Tile();
+        r3.Line("@@F45 count 40 300", 4); Tile();
+        r3.Line("@@F45 count 20 300", 5); Tile();                                    // never back
+        r3.Line("@@F45 count 300 300", 6); Tile();
+        r3.Line("@@F45 step 2 10 reading H3VR's scenes", 7); Tile();                 // never back
+        r3.Line("@@F45 step 10 10 checking the result", 8); Tile();
+        r3.Line("@@F45 count x 3", 9); r3.Line("@@F45 count 5 3", 9); r3.Line("@@F45 step 11 10 more", 9); Tile();
+        Check("tile: the two levels by their names, the other steps by the extractor's", TileText.Step(4, 10, "the night level", 0, 0) == "Step 4 of 10, Spooky 45" &&
+              TileText.Step(9, 10, "textures", 1, 2) == "Step 9 of 10, textures 50%", TileText.Step(4, 10, "the night level", 0, 0));
+        Check("tile: before the first step it says what it does", seen[0] == "Looking for H3VR" && fracs[0] == 0f, seen[0]);
+        Check("tile: steps counted, the step's items in percent, never back",
+              string.Join("|", seen.Skip(1)) == "Step 1 of 10, checking H3VR's files|Step 3 of 10, Friendly 45|Step 3 of 10, Friendly 45 50%|Step 9 of 10, textures|Step 9 of 10, textures 13%|Step 9 of 10, textures 13%|Step 9 of 10, textures 100%|Step 9 of 10, textures 100%|Step 10 of 10, checking the result|Step 10 of 10, checking the result",
+              string.Join("|", seen));
+        Check("tile: the bar only grows and stays under 1 until done", fracs.Zip(fracs.Skip(1), (x, y) => y >= x).All(x => x) && fracs.Max() < 1f && fracs.Last() > 0.85f, string.Join(",", fracs.Select(f => f.ToString("0.000"))));
+        Check("tile: the log's relay lines are unchanged by the step and count lines", r3.Tick(20).Count == 1 && r3.Tick(20).Count == 0);
+        var words = new List<string> { TileText.BuildingTitle, TileText.LookingText, TileText.WaitingText };
+        foreach (var p in TileText.Problems) { words.Add(TileText.Title(p)); words.Add(TileText.Text(p)); }
+        var bad = words.Where(w => w.IndexOfAny(new[] { ';', '!', '\u00b7', '\u2022', '\u2013', '\u2014', '|' }) >= 0 || w.Contains("  ") || w != w.Trim()).ToList();
+        Check("tile: no semicolons, exclamation marks, dots or bullets between words, dashes, or double spaces", bad.Count == 0, string.Join(" | ", bad));
+        var longT = TileText.Problems.Select(TileText.Title).Concat(new[] { TileText.BuildingTitle }).Where(t => t.Length > TileText.TitleMax).ToList();
+        var longX = TileText.Problems.Select(TileText.Text).Concat(new[] { TileText.WaitingText, TileText.Step(8, 10, "menu pictures and sounds", 0, 0) }).Where(t => t.Length > TileText.TextMax).ToList();
+        Check($"tile: titles at most {TileText.TitleMax} letters, texts at most {TileText.TextMax}", longT.Count == 0 && longX.Count == 0, string.Join(" | ", longT.Concat(longX)));
+        Check("tile: every problem has its own title and text", TileText.Problems.Select(TileText.Title).Distinct().Count() == TileText.Problems.Length &&
+              TileText.Problems.Select(TileText.Text).Distinct().Count() == TileText.Problems.Length && TileText.Problems.All(p => TileText.Title(p) != TileText.BuildingTitle));
+        Check("tile: a failed conversion's exit code names its case", Converter.ProblemFor(2) == Problem.NoH3VR && Converter.ProblemFor(8) == Problem.NoSpace &&
+              Converter.ProblemFor(3) == Problem.ConvertFailed && Converter.ProblemFor(4) == Problem.ConvertFailed && Converter.ProblemFor(6) == Problem.ConvertFailed);
+        foreach (var p in TileText.Problems) Console.WriteLine($"  tile {p}: {TileText.Title(p)} / {TileText.Text(p)}");
 
         // ---- the converter's command line
         string q = Converter.Quote(new[] { "-E", @"C:\My Games\RETUBED\x.py", @"D:\H3VR folder\", "a\"b", "" });

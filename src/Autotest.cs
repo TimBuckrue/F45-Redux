@@ -47,11 +47,13 @@ namespace F45Redux
         {
             var a = Environment.GetCommandLineArgs();
             if (Array.IndexOf(a, "-f45-autotest") < 0) return;
+            if (TileTest.Armed) return;          // 4.3.1: a -f45-stage run is the tile's own self-test (AutotestTile.cs)
             _variant = (Arg("-f45-autotest") ?? "day").ToLowerInvariant();
             if (_variant != "day" && _variant != "night" && _variant != "indoor" && _variant != "flinger" && _variant != "lights" && _variant != "loop") _variant = "day";
             _out = Arg("-f45-autotest-out") ?? Path.Combine(Paths.BepInExRootPath, "f45_autotest");
             _return = Array.IndexOf(a, "-f45-autotest-return") >= 0;
             ReadBenchArgs();
+            ReadShotArgs();          // 4.3.1: -f45-stage shot, the one-time screenshot (AutotestShot.cs)
             // a silent run (someone else using the PC): this mod's sounds play through Unity's listener
             if (Array.IndexOf(a, "-f45-autotest-mute") >= 0) AudioListener.volume = 0f;
             // the player keeps running when the window loses focus (someone else using the PC): the self-test only
@@ -245,6 +247,17 @@ namespace F45Redux
             }
             var b = LevelBuilder.Current;
             var st = b.Stats;
+            if (_shot || _reel)
+            {
+                // 4.3.1: the screenshot or the reel alone (AutotestShot.cs, AutotestReel.cs), then quit
+                Stage(_reel ? "reel" : "screenshot", _reel ? 3600f : 1200f);
+                yield return StartCoroutine(Guard(_reel ? "reel" : "screenshot", _reel ? ReelRun(b) : ShotRun(b)));
+                Summary();
+                finished = true;
+                yield return new WaitForSecondsRealtime(1f);
+                Application.Quit();
+                yield break;
+            }
             // 3.8.3: the benchmark holds physics still from the moment the level is built, so the props and the items stay at
             // the poses the level and the vault file give them (round 2's two loads differed where they had settled)
             if (_bench) { benchPhysicsMode = Physics.simulationMode; Physics.simulationMode = SimulationMode.Script; }

@@ -111,6 +111,10 @@ old name is in `BepInEx\plugins`.
 6. When it fails, the plugin writes one error line, keeps the extractor's log as `F45Redux.extract_log.txt`, and
    patches nothing.
 
+From 4.3.1 the Hub's sandbox panel has one tile while the mod has no levels to show. During the conversion it shows the
+step the extractor is on, from its `@@F45 step` lines, and the textures' percent from its `@@F45 count` lines. When the
+levels are off it names the problem and the fix. The wording is in `src\TileText.cs`.
+
 A second game that finds the lock taken waits for it, then loads the finished cache. The lock is an open file, so a
 crash cannot leave it stuck.
 
@@ -186,6 +190,34 @@ leaves it in a pocket. It returns to the Hub, checks that nothing of them is lef
 `-f45-bench` with `-f45-autotest day` or `night` runs only the benchmark. It draws two eye views at a headset's
 resolution from fixed spots and writes `F45_<level>_bench.csv` and `.json` beside the pictures. `-f45-bench-also` runs
 it after the full self-test. The options are in the header of `src\AutotestBench.cs`.
+
+`-f45-stage <case>` replaces `-f45-autotest` with a test of the Hub's sandbox panel tile (`src\AutotestTile.cs`). It
+photographs the tile and checks that its title and text are drawn whole, at a readable size, with no letter at the
+tile's edges. The game draws a Hub panel only while the player's head is in the panel's `UIVolume`, so the test first
+puts the player there, facing the panel, and waits until the game shows the panel. It logs
+`[F45] tile test: N passed, M failed` and quits. Each case but `tiles` uses its own cache folder,
+`BepInEx\cache\F45Redux-stage`, never `General.CachePath`.
+
+| Case | What it does |
+| --- | --- |
+| `tiles` | Converts nothing. Shows each error tile in turn. |
+| `missing-files` | A first start with the converter missing, as when the DLL was copied without its `tools` folder. |
+| `no-h3vr` | A first start that does not search Steam, so H3VR is not found. Needs `-f45-tools`. |
+| `convert` | A real first start. Photographs the progress each time it changes, then checks that the two levels took the tile's place. Needs `-f45-tools` and H3VR. |
+
+`-f45-stage shot` and `-f45-stage reel`, with `-f45-autotest day`, load Friendly 45 and render showcase pictures instead
+of testing (`src\AutotestShot.cs`, `src\AutotestReel.cs`). For the time of the render they raise the quality far above
+the Ultra setting and put everything back afterwards. The values are written beside the pictures.
+
+- `shot` renders six framings, each saved at 3840x2160 and 1920x1080. They put the Vendo in the left third and the red
+  steel square at two thirds of the width. The poses are in `F45_shot_poses.txt`. `-f45-shot-pos x,y,z
+  -f45-shot-look x,y,z -f45-shot-fov N` renders one pose again.
+- `reel` renders a sequence of short camera moves with depth of field into `pictures\reel`. `-f45-reel-shot N`
+  renders only shot N. `python tools\dev\make_reel.py <pictures>\reel` makes the GIF and the animated WebP with
+  ffmpeg and gifsicle.
+
+`-f45-tools <folder>` names the folder with `extract_f45.py`, this repository's `tools`, for a test copy that has the DLL
+alone in its plugins folder.
 
 `-f45-no-steam` makes the first start search only `General.H3VRPath`. It is for testing the "H3VR was not found" path
 on a PC that has H3VR. It works in both builds.

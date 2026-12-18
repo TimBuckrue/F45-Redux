@@ -129,6 +129,12 @@ namespace F45Redux
         internal static int Cascades, MapSize, TileSize, AtlasW, AtlasH;
         internal static float Distance;
         internal static string Status = "off";
+#if !RELEASE
+        // 4.3.1: the developer build's one-time screenshot (AutotestShot.cs) draws with its own shadow level and splits,
+        // and puts them back after
+        internal static F45Graphics.ShadowLevel? ShotLevel;
+        internal static Vector3? ShotSplit;
+#endif
         static F45Pass pass;
         static Material resolveMat, aoMat, normalsMat;
         static RenderTexture shadowRT;
@@ -150,6 +156,9 @@ namespace F45Redux
         {
             level = b;
             var sh = F45Graphics.ShadowLevels[F45Graphics.ShadowIndex];
+#if !RELEASE
+            if (ShotLevel.HasValue) sh = ShotLevel.Value;       // 4.3.1: the one-time screenshot (AutotestShot.cs)
+#endif
             bool night = b != null && b.Variant == "night";
             sun = RenderSettings.sun;
             bool wantShadows = b != null && sh.On && ShadowsAvailable && sun != null && sun.type == LightType.Directional && (!night || F45Graphics.NightShadows);
@@ -417,7 +426,11 @@ namespace F45Redux
             view.SetRow(2, new Vector4(-lfwd.x, -lfwd.y, -lfwd.z, 0f));
             // H3VR's split ratios (GM.RefreshQuality): 4 cascades 0.0159 / 0.173 / 0.42, 2 cascades 0.1, of the distance
             float near = Mathf.Max(cam.nearClipPlane, 0.01f);
-            Span4 splits = count == 4 ? new Span4(0f, F45Graphics.Cascade4Split.x, F45Graphics.Cascade4Split.y, F45Graphics.Cascade4Split.z, 1f)
+            var s4 = F45Graphics.Cascade4Split;
+#if !RELEASE
+            if (F45Shading.ShotSplit.HasValue) s4 = F45Shading.ShotSplit.Value;
+#endif
+            Span4 splits = count == 4 ? new Span4(0f, s4.x, s4.y, s4.z, 1f)
                          : count == 2 ? new Span4(0f, F45Graphics.Cascade2Split, 1f, 1f, 1f) : new Span4(0f, 1f, 1f, 1f, 1f);
             CasterMask = cam.cullingMask & ~(1 << 5);   // not the UI layer
             if (!cam.TryGetCullingParameters(false, out var cp)) return false;

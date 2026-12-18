@@ -18,7 +18,7 @@ on your PC. They are H3VR's content, so do not share them.
 
 ## Download
 
-[![Download the zip](https://img.shields.io/badge/Download-F45--Redux%20v4.3.0%20(zip%2C%20473%20KB)-2ea44f?style=for-the-badge&logo=github)](../../releases/download/v4.3.0/H3VR2-F45_Redux-4.3.0.zip)
+[![Download the zip](https://img.shields.io/badge/Download-F45--Redux%20v4.3.1%20(zip%2C%20477%20KB)-2ea44f?style=for-the-badge&logo=github)](../../releases/download/v4.3.1/H3VR2-F45_Redux-4.3.1.zip)
 
 ## What you need
 

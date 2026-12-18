@@ -18,7 +18,7 @@ class SetupTest(unittest.TestCase):
         tmp = tempfile.mkdtemp(prefix="f45_setup_")
         self.addCleanup(shutil.rmtree, tmp, True)
         dotnet, dll, env = _env.compile_cs(os.path.join(_env.HERE, "SetupTest.cs"),
-                                           ("CacheStore.cs", "ProgressRelay.cs", "Converter.cs", "CacheModel.cs", "Rename.cs"), tmp)
+                                           ("CacheStore.cs", "ProgressRelay.cs", "Converter.cs", "CacheModel.cs", "Rename.cs", "TileText.cs"), tmp)
         t = subprocess.run([dotnet, dll, os.path.join(tmp, "scratch")], capture_output=True, encoding="utf-8",
                            errors="replace", env=env)
         print(t.stdout)
