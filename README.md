@@ -1,7 +1,7 @@
 # F45-Redux
 
 <p align="center">
-  <img src="docs/media/f45redux-friendly45.png" alt="The Friendly 45 Range from beside the Vendo, looking down the range to the red target" width="720">
+  <img src="docs/media/f45redux-reel.webp" alt="A slow tour of the Friendly 45 Range: the range, the Vendo, the clay pots, the steel targets, the Thing Flinger, and the view down the range" width="720">
 </p>
 
 This mod brings two levels of the first game, H3VR, to H3VR2's sandbox in RETUBED. They are **Friendly 45 Range** by
@@ -12,10 +12,6 @@ in the Friendly 45 folder.
 
 H3VR's six **flashlight attachments** are in the Vendo too, in Lasers and Lights. They snap to any Picatinny rail. They
 go into pockets, quick belt slots, and inventory grids like the game's lasers.
-
-<p align="center">
-  <img src="docs/media/f45redux-reel.webp" alt="A slow tour of the Friendly 45 Range: the range, the Vendo, the clay pots, the steel targets, the Thing Flinger, and the view down the range" width="720">
-</p>
 
 The mod contains no H3VR or H3VR2 content. **It builds the levels from your own copy of H3VR**. The converted levels stay
 on your PC. They are H3VR's content, so do not share them.
