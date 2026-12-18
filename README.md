@@ -14,7 +14,7 @@ H3VR's six **flashlight attachments** are in the Vendo too, in Lasers and Lights
 go into pockets, quick belt slots, and inventory grids like the game's lasers.
 
 <p align="center">
-  <img src="docs/media/f45redux-reveal.webp" alt="The range by day with clay pots, the Vendo, a flashlight, and the Thing Flinger, then by night" width="720">
+  <img src="docs/media/f45redux-reel.webp" alt="A slow tour of the Friendly 45 Range: the range, the Vendo, the clay pots, the steel targets, the Thing Flinger, and the view down the range" width="720">
 </p>
 
 The mod contains no H3VR or H3VR2 content. **It builds the levels from your own copy of H3VR**. The converted levels stay
@@ -169,6 +169,10 @@ The range in H3VR and in this mod:
 
 Building, packaging, tests, and the self-test are in [docs/DEVELOPING.md](docs/DEVELOPING.md). The design notes are
 in [notes/DESIGN.md](notes/DESIGN.md).
+
+<p align="center">
+  <img src="docs/media/f45redux-reveal.webp" alt="The range by day with clay pots, the Vendo, a flashlight, and the Thing Flinger, then by night" width="720">
+</p>
 
 ## License
 
