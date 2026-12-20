@@ -1,0 +1,65 @@
+name: Bug report
+description: Something in F45-Redux crashes, freezes, or does not work.
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where it happens
+      options:
+        - The first start, while the levels are built
+        - Friendly 45 Range
+        - Spooky 45 Range
+        - Both levels
+        - The Thing Flinger or the flashlights
+        - Somewhere else
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: F45-Redux version
+      description: RETUBED's Mods page shows it in the mod's row.
+      placeholder: "4.3.1"
+    validations:
+      required: true
+  - type: input
+    id: retubed-version
+    attributes:
+      label: RETUBED version
+      description: The RETUBED window shows it under its headline.
+      placeholder: "0.2.19"
+    validations:
+      required: true
+  - type: input
+    id: headset
+    attributes:
+      label: Headset and connection
+      placeholder: Quest 3 over Virtual Desktop
+    validations:
+      required: true
+  - type: input
+    id: graphics-card
+    attributes:
+      label: Graphics card
+      placeholder: RTX 4070
+    validations:
+      required: true
+  - type: input
+    id: other-mods
+    attributes:
+      label: Other mods turned on
+      placeholder: None
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: In the RETUBED window, hold **Shift** and press **Play (Debug)**. Play until the problem happens, then close the game. Press **Zip my logs...** and drag the zip into this box. The zip includes the mod's log, your PC's hardware, and your Windows user name in folder paths.
